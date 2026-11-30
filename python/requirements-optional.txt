@@ -1,0 +1,2 @@
+pymeshlab
+embreex  # Embree ray tracing: ~100x faster trimesh ray casts (thickness checks)

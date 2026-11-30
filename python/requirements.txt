@@ -1,0 +1,13 @@
+numpy
+scipy
+trimesh
+shapely
+rtree
+networkx
+manifold3d
+fast-simplification
+mapbox-earcut
+scikit-image
+pillow
+lxml
+matplotlib

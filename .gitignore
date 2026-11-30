@@ -1,0 +1,24 @@
+# dependencies and build output
+node_modules/
+dist/
+dist-electron/
+dist-app/
+native/build/
+# absolute path of this checkout, written by npm run package
+build/forge-home.json
+
+# Python
+python/.venv/
+__pycache__/
+*.pyc
+
+# local / generated
+# optional real models for local test runs
+tests/python/fixtures/local/
+result.json
+*.log
+.DS_Store
+.vite/
+
+# third-party API documentation saved while building the adapters (not ours to redistribute)
+docs/providers/

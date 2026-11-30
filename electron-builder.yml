@@ -1,0 +1,39 @@
+# Forge as a native macOS app for personal use: unsigned "dir" build, installed by scripts/package.sh.
+appId: local.forge.app
+productName: Forge
+copyright: Personal use
+directories:
+  output: dist-app
+  buildResources: build
+# Use the Electron that's already installed (no download).
+electronDist: node_modules/electron/dist
+npmRebuild: false
+# No asar: the Claude Agent SDK spawns its native `claude` binary from node_modules, which
+# can't run from inside an asar archive.
+asar: false
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!**/*.map"
+extraResources:
+  # Absolute path of the source tree, so the app uses its python/ and python/.venv (written by package.sh)
+  - from: build/forge-home.json
+    to: forge-home.json
+  - from: native/build
+    to: native
+    filter:
+      - forge-cu
+      - forge-cutout
+mac:
+  target:
+    - target: dir
+      arch: arm64
+  icon: build/icon.icns
+  category: public.app-category.graphics-design
+  identity: null
+  hardenedRuntime: false
+  notarize: false
+  extendInfo:
+    NSLocalNetworkUsageDescription: Forge talks to your Bambu Lab printer and your phone on the local network.
+    NSAppleEventsUsageDescription: Forge controls Bambu Studio when you ask the agent to check a slice.
