@@ -15,7 +15,7 @@ import { claudeModels } from './agent/claude.ts';
 import { openaiModels, resetOpenAI } from './agent/openai.ts';
 import { lastSlice } from './agent/tools.ts';
 import { Turn } from './agent/session.ts';
-import { accessibilityTrusted } from './computer.ts';
+import { permissions, requestPermissions } from './computer.ts';
 import { applyFix, makePrintable, readiness, sliceAndAnalyze, testBand, thickness } from './readiness.ts';
 import * as assembly from './assembly.ts';
 import * as printlog from './printlog.ts';
@@ -25,6 +25,7 @@ import * as studio from './studio.ts';
 import * as supports from './supports.ts';
 import { emitRaw } from './events.ts';
 import { ensureGcode3mf } from './ops.ts';
+import { list3mf, view3mf } from './threemf.ts';
 import { BAMBU_BIN, nativeHelper, pythonBin } from './paths.ts';
 
 const IMAGE_EXT = /\.(png|jpe?g|webp)$/i;
@@ -150,6 +151,13 @@ export function registerIpc() {
     } finally {
       emit({ type: 'busy', projectId, busy: false });
     }
+  });
+
+  handle('models:list3mf', (projectId: string) => list3mf(projectId));
+  handle('models:view3mf', (projectId: string, file: string, plate?: number) => view3mf(projectId, file, plate ?? 0));
+  handle('models:revealFile', (file: string) => {
+    if (!store.isInsideProjects(file)) throw new Error('Only project files can be shown.');
+    shell.showItemInFolder(file);
   });
 
   // slicing
@@ -418,9 +426,10 @@ export function registerIpc() {
     bambuInstalled: fs.existsSync(BAMBU_BIN),
     pythonReady: pythonBin().includes('.venv'),
     computerUseHelper: fs.existsSync(nativeHelper()),
-    accessibility: await accessibilityTrusted(),
+    ...(await permissions()),
     freecad: ['/Applications/FreeCAD.app'].some((f) => fs.existsSync(f)),
   }));
+  handle('system:requestPermissions', () => requestPermissions());
   handle('system:openPrivacy', (kind: 'accessibility' | 'screen') =>
     shell.openExternal(
       kind === 'accessibility'

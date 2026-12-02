@@ -14,6 +14,7 @@ import type {
   Project,
   ProjectSummary,
   SliceResult,
+  ThreeMfFile,
 } from '../../shared/types';
 
 declare global {
@@ -44,6 +45,8 @@ export type ToolPanel =
   | 'media'
   | 'supports';
 
+export type ViewSource = { kind: 'model' } | { kind: '3mf'; path: string | null; plate?: number };
+
 export interface State {
   settings: AppSettings | null;
   keys: KeyStatus[];
@@ -57,6 +60,10 @@ export interface State {
   providers: ProviderInfo[];
   printers: Printer[];
   lastSlice: Record<string, SliceResult | null>;
+  /** The project's .3mf files, newest first. */
+  files3mf: Record<string, ThreeMfFile[]>;
+  /** What the viewer shows per project: the active model version, or a .3mf (path null = the newest). */
+  viewSource: Record<string, ViewSource>;
   viewMode: ViewMode;
   showSupports: boolean;
   showBed: boolean;
@@ -99,6 +106,8 @@ let state: State = {
   providers: [],
   printers: [],
   lastSlice: {},
+  files3mf: {},
+  viewSource: {},
   viewMode: 'standard',
   showSupports: true,
   showBed: true,
@@ -204,14 +213,23 @@ export async function guard<T>(fn: () => Promise<T>): Promise<T | undefined> {
 // ---------------------------------------------------------------- actions
 
 export async function boot() {
-  const [settings, keys, projects, providers, printers] = await Promise.all([
-    api().settings.get(),
-    api().keys.status(),
-    api().projects.list(),
-    api().providers.catalog(),
-    api().slicing.printers(),
-  ]);
-  setState({ settings, keys, projects, providers, printers });
+  // Each piece loads on its own, and nothing waits for the printer list: it comes from the Python worker,
+  // which takes seconds to start (much longer right after an install), and the window used to stay
+  // empty, with no projects, until it answered. One failing call must not hide the others either.
+  const got = <T,>(r: PromiseSettledResult<T>, fallback: T, what: string): T => {
+    if (r.status === 'fulfilled') return r.value;
+    console.error(`boot: ${what} failed`, r.reason);
+    toast(`Could not load ${what}: ${(r.reason as Error)?.message ?? r.reason}`, 'error');
+    return fallback;
+  };
+  api()
+    .slicing.printers()
+    .then((printers) => setState({ printers }))
+    .catch((e) => toast(`Could not load printers: ${e?.message ?? e}`, 'error'));
+  const [rs, rk, rp, rv] = await Promise.allSettled([api().settings.get(), api().keys.status(), api().projects.list(), api().providers.catalog()]);
+  const settings = got(rs, null, 'settings');
+  const projects = got(rp, [] as ProjectSummary[], 'projects');
+  setState({ settings, keys: got(rk, [], 'API key status'), projects, providers: got(rv, [], 'providers') });
   api().onEvent(onEvent);
   api().onPrinterStatus((printer) => setState({ printer }));
   api().onMonitor((m) => {
@@ -269,6 +287,7 @@ export async function openProject(id: string) {
     toolPanel: null,
     lastSlice: { ...s.lastSlice, [id]: slice },
   }));
+  refresh3mf(id, false);
 }
 
 export async function newProject(name = 'Untitled project') {
@@ -290,7 +309,11 @@ function onEvent(ev: AgentEvent) {
     if (ev.project.id === s.projectId) {
       const versionChanged = s.project?.activeVersion !== ev.project.activeVersion;
       setState({ project: ev.project });
-      if (versionChanged) refreshSlice(ev.project.id);
+      if (versionChanged) {
+        refreshSlice(ev.project.id);
+        showModel(ev.project.id);
+      }
+      refresh3mf(ev.project.id, true);
     }
     refreshProjects();
     return;
@@ -307,6 +330,10 @@ function onEvent(ev: AgentEvent) {
   }
   if (ev.type === 'error') {
     toast(ev.message, 'error');
+    return;
+  }
+  if (ev.type === 'show-3mf') {
+    refresh3mf(ev.projectId, false).then(() => show3mf(ev.projectId, ev.path));
     return;
   }
   if (ev.projectId !== s.projectId) return;
@@ -338,6 +365,7 @@ function onEvent(ev: AgentEvent) {
     });
   } else if (ev.type === 'done') {
     refreshProjects();
+    refresh3mf(ev.projectId, true);
   }
 }
 
@@ -355,9 +383,54 @@ export async function refreshSlice(projectId: string) {
   setState((s) => ({ lastSlice: { ...s.lastSlice, [projectId]: r } }));
 }
 
+// ---------------------------------------------------------------- .3mf files in the viewer
+
+/** Newest .3mf modification time already known per project, so only genuinely new files switch the view. */
+const seen3mf: Record<string, number> = {};
+
+/**
+ * Reload the project's .3mf list. With autoShow, a newly exported file (an export or Assembly plates,
+ * not a routine slice) switches the viewer to it, so what's on screen matches what Bambu Studio opens.
+ */
+export async function refresh3mf(projectId: string, autoShow: boolean) {
+  let files: ThreeMfFile[] = [];
+  try {
+    files = await api().models.list3mf(projectId);
+  } catch {
+    return;
+  }
+  setState((s) => ({ files3mf: { ...s.files3mf, [projectId]: files } }));
+  const newest = files[0]?.mtime ?? 0;
+  const known = seen3mf[projectId];
+  seen3mf[projectId] = Math.max(known ?? 0, newest);
+  if (!autoShow || known === undefined) return;
+  const fresh = files.find((f) => f.mtime > known && (f.kind === 'export' || f.kind === 'plates'));
+  const s = getState();
+  if (!fresh || s.projectId !== projectId) return;
+  if (s.annotating || s.protecting || s.assemblyView || s.toolPanel === 'paint' || (s.toolPanel === 'supports' && s.supportUI.manual)) return;
+  show3mf(projectId, null);
+  toast(`Showing the new 3MF: ${fresh.name}. Click ${s.project?.activeVersion ?? 'the model'} at the top of the viewer to go back to the model.`);
+}
+
+export function show3mf(projectId: string, path: string | null, plate?: number) {
+  setState((s) => ({
+    viewSource: { ...s.viewSource, [projectId]: { kind: '3mf', path, plate } },
+    // analysis views belong to a model version
+    viewMode: s.viewMode === 'thickness' || s.viewMode === 'layers' || s.viewMode === 'diff' ? 'standard' : s.viewMode,
+    compareWith: null,
+    annotating: false,
+    protecting: false,
+  }));
+}
+
+export function showModel(projectId: string) {
+  setState((s) => (s.viewSource[projectId]?.kind === '3mf' ? { viewSource: { ...s.viewSource, [projectId]: { kind: 'model' } } } : {}));
+}
+
 export async function setActiveVersion(versionId: string) {
   const s = getState();
   if (!s.projectId) return;
+  showModel(s.projectId);
   const project = await api().projects.update(s.projectId, { activeVersion: versionId });
   setState({ project });
   refreshSlice(project.id);

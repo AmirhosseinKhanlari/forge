@@ -12,7 +12,7 @@ import * as sup from '../supports.ts';
 import { sliceAndAnalyze } from '../readiness.ts';
 import { getProject, projectPath, updateComment, updateProject, uid } from '../store.ts';
 import { estimate, providers, requestApproval, runApproved, validate } from '../hub.ts';
-import { getKey } from '../keys.ts';
+import { getKey, hasKey } from '../keys.ts';
 import { fitRodinToAccess, rodinAccessLine } from '../rodinAccess.ts';
 import {
   analyze,
@@ -30,6 +30,7 @@ import {
 import * as cu from '../computer.ts';
 import { getSettings } from '../settings.ts';
 import { emit } from '../events.ts';
+import { list3mf, view3mf } from '../threemf.ts';
 import type { Turn } from './session.ts';
 
 /**
@@ -131,7 +132,7 @@ export const TOOLS: ForgeTool[] = [
     run: async (_a, ctx) => {
       const p = getProject(ctx.projectId);
       const printer = await printerFor(p);
-      const keys = (['meshy', 'rodin', 'tripo'] as const).filter((k) => !!getKey(k));
+      const keys = (['meshy', 'rodin', 'tripo'] as const).filter((k) => hasKey(k));
       const lines = [
         `Project "${p.name}" (${p.dir})`,
         `Printer: ${printer.id}, bed ${printer.bed.join(' × ')} mm`,
@@ -228,7 +229,7 @@ export const TOOLS: ForgeTool[] = [
       req = fitted.req;
       const problems = validate(req);
       if (problems.length) return { text: `Not sent — fix these first:\n${problems.join('\n')}`, isError: true };
-      if (!getKey(a.provider)) return { text: `No ${prov.name} API key. Ask the user to add it in Settings → API keys.`, isError: true };
+      if (!hasKey(a.provider)) return { text: `No ${prov.name} API key. Ask the user to add it in Settings → API keys.`, isError: true };
 
       let cardIdx = -1;
       const { requestId, done } = requestApproval(req, (id, r, est) => {
@@ -414,6 +415,27 @@ Units mm, Z up, bed at z=0.`,
     description: 'Export the active model to the project exports folder. Formats: stl, obj, ply, glb, 3mf, off, step (step needs FreeCAD).',
     shape: { format: z.enum(['stl', 'obj', 'ply', 'glb', '3mf', 'off', 'step']) },
     run: async ({ format }, ctx) => ({ text: `Exported: ${await exportModel(ctx.projectId, format)}` }),
+  },
+  {
+    name: 'show_3mf',
+    description:
+      'Show a .3mf project file in the viewer exactly as Bambu Studio will open it: every part placed on the plate in its filament colour, with print time and grams if it is sliced. Call this after you save or export a .3mf (including from run_python) so the user sees that file, not just the latest model version. path: a .3mf inside the project; omit for the newest one. Returns what the file contains.',
+    shape: { path: z.string().optional(), plate: z.number().int().min(1).optional() },
+    run: async ({ path: file, plate }, ctx) => {
+      const p = getProject(ctx.projectId);
+      const target = file ? (path.isAbsolute(file) ? file : path.join(p.dir, file)) : list3mf(ctx.projectId)[0]?.path;
+      if (!target) return { text: 'This project has no .3mf files yet.', isError: true };
+      const v = await view3mf(ctx.projectId, target, plate ?? 0);
+      emit({ type: 'show-3mf', projectId: ctx.projectId, path: target });
+      const pl = v.plates.find((x) => x.index === v.plate);
+      const parts = v.parts.map((x) => `${x.name} (filament ${x.extruder}, ${x.color}${x.painted ? ', painted' : ''})`).join('; ');
+      return {
+        text:
+          `Showing ${path.relative(p.dir, target)} in the viewer: plate ${v.plate} of ${v.plates.length}, ` +
+          `${v.extents.map((x) => x.toFixed(1)).join(' × ')} mm, parts: ${parts}. ` +
+          (v.sliced && pl?.timeText ? `Sliced: ${pl.timeText}, ${pl.weightG ?? '?'} g.` : 'Not sliced (no G-code inside).'),
+      };
+    },
   },
   {
     name: 'open_in_bambu',
@@ -732,7 +754,7 @@ Units mm, Z up, bed at z=0.`,
         rodin: { tier: 'Gen-2.5-Extreme-Low', material: 'None' },
         tripo: { texture: false, pbr: false },
       };
-      const chosen = (list ?? (['meshy', 'rodin', 'tripo'] as ProviderId[])).filter((id: ProviderId) => !!getKey(id));
+      const chosen = (list ?? (['meshy', 'rodin', 'tripo'] as ProviderId[])).filter((id: ProviderId) => hasKey(id));
       if (!chosen.length) return { text: 'No provider keys configured.', isError: true };
       const made: { provider: string; version?: string; error?: string }[] = [];
       for (const prov of chosen as ProviderId[]) {

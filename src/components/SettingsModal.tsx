@@ -525,17 +525,35 @@ function General() {
           {check(
             sys.accessibility,
             'Accessibility permission (clicking in Bambu Studio)',
-            <button className="btn sm" onClick={() => api().system.openPrivacy('accessibility')}>
-              Open settings
+            <button
+              className="btn sm"
+              onClick={async () => {
+                await api().system.requestPermissions().catch(() => null);
+                api().system.openPrivacy('accessibility');
+              }}
+            >
+              Request access
             </button>,
           )}
-          <div className="keyrow">
-            <span className="badge">check</span>
-            <div style={{ flex: 1 }}>Screen Recording permission (Bambu screenshots)</div>
-            <button className="btn sm" onClick={() => api().system.openPrivacy('screen')}>
-              Open settings
-            </button>
-          </div>
+          {check(
+            sys.screenRecording,
+            'Screen Recording permission (Bambu screenshots)',
+            <button
+              className="btn sm"
+              onClick={async () => {
+                await api().system.requestPermissions().catch(() => null);
+                api().system.openPrivacy('screen');
+              }}
+            >
+              Request access
+            </button>,
+          )}
+          {(!sys.accessibility || !sys.screenRecording) && (
+            <div className="help" style={{ marginTop: 6 }}>
+              Already turned on but still refused? Remove Forge from the list with "−", add /Applications/Forge.app with "+", then quit and
+              reopen Forge.
+            </div>
+          )}
           {check(sys.freecad, 'FreeCAD (only for STEP export)')}
         </>
       )}

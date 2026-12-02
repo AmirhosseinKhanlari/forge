@@ -83,6 +83,13 @@ Switch view modes from the top-left menu:
   <img src="images/view-wall-thickness.png" width="32%" alt="Wall thickness">
 </p>
 
+**Model or 3MF.** The switch next to the view menu chooses what the viewer shows:
+
+- **the model version** (for example `v12`): the mesh you edit, check and slice;
+- **3MF**: a project file exactly as Bambu Studio will open it, with every part placed on the plate in its filament colour. Its card shows the parts per filament, the print time and grams (if it's sliced), the plate type, and a warning if the file is older than the model you're editing. Use **Open in Bambu Studio** to open that exact file.
+
+The arrow lists every `.3mf` in the project (exports, slices, Assembly plates), newest first. **Always the newest** follows new files. When you or the AI export a new `.3mf`, the viewer switches to it. Picking a tool or another version switches back to the model.
+
 The pillar button next to the menu shows the supports from the last slice, drawn on the model:
 
 <img src="images/view-tree-supports.png" width="45%" alt="Tree supports on the reindeer">

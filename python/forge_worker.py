@@ -69,6 +69,7 @@ OPS.update(quality.OPS)
 from forge import create; OPS.update(create.OPS)  # noqa: E402,E702
 from forge import stringing; OPS.update(stringing.OPS)  # noqa: E402,E702
 from forge import supportopt; OPS.update(supportopt.OPS)  # noqa: E402,E702
+from forge import threemf; OPS.update(threemf.OPS)  # noqa: E402,E702
 
 
 def dispatch(op: str, args: dict):

@@ -81,7 +81,17 @@ case "ocr":
     out(["text": texts])
 
 case "trusted":
-    out(["accessibility": AXIsProcessTrusted()])
+    // Both are answered for the responsible app (Forge.app), which is the one listed in System Settings.
+    // Preflight never shows a prompt; without Screen Recording, screencapture returns only the desktop.
+    out(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess()])
+
+case "request":
+    // Asking (not just checking) is what puts Forge into the Accessibility and Screen Recording lists
+    // and shows macOS's own prompt; a plain check never registers the app.
+    let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    let ax = AXIsProcessTrustedWithOptions(opts)
+    let screen = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
+    out(["accessibility": ax, "screenRecording": screen])
 
 case "windows":
     let filter = args.count > 2 ? args[2].lowercased() : nil

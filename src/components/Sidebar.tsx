@@ -1,16 +1,9 @@
 import { useState } from 'react';
 import { api, guard, newProject, openProject, refreshProjects, setState, useStore } from '../lib/state';
 import { Icon } from './Icon';
+import { ago } from '../lib/time';
 import type { ProjectSummary } from '../../shared/types';
 
-function ago(t: number) {
-  const s = (Date.now() - t) / 1000;
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  const d = Math.floor(s / 86400);
-  return d === 1 ? 'yesterday' : `${d} days ago`;
-}
 
 export function Sidebar() {
   const projects = useStore((s) => s.projects);

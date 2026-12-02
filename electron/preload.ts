@@ -34,6 +34,9 @@ const api: ForgeAPI = {
     edit: inv('models:edit') as any,
     analyze: inv('models:analyze') as any,
     exportDialog: inv('models:exportDialog') as any,
+    list3mf: inv('models:list3mf') as any,
+    view3mf: inv('models:view3mf') as any,
+    revealFile: inv('models:revealFile') as any,
   },
   slicing: {
     printers: inv('slicing:printers') as any,
@@ -127,6 +130,7 @@ const api: ForgeAPI = {
   system: {
     status: inv('system:status') as any,
     openPrivacy: inv('system:openPrivacy') as any,
+    requestPermissions: inv('system:requestPermissions') as any,
     fileUrl: (abs: string) => `forge-file://local/${encodeURIComponent(abs)}`,
   },
   onEvent(cb) {

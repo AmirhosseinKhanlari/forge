@@ -40,11 +40,36 @@ async function helper(...args: string[]): Promise<any> {
 }
 
 export async function accessibilityTrusted(): Promise<boolean> {
+  return (await permissions()).accessibility;
+}
+
+/** What macOS currently allows this Forge build (permissions follow the app's code signature). */
+export async function permissions(): Promise<{ accessibility: boolean; screenRecording: boolean }> {
   try {
-    return !!(await helper('trusted')).accessibility;
+    const r = await helper('trusted');
+    return { accessibility: !!r.accessibility, screenRecording: r.screenRecording !== false };
   } catch {
-    return false;
+    return { accessibility: false, screenRecording: false };
   }
+}
+
+/** Ask macOS for both permissions: registers Forge in System Settings and shows the system prompts. */
+export async function requestPermissions(): Promise<{ accessibility: boolean; screenRecording: boolean }> {
+  const r = await helper('request');
+  return { accessibility: !!r.accessibility, screenRecording: r.screenRecording !== false };
+}
+
+const PERMISSION_HELP =
+  'In System Settings → Privacy & Security, turn Forge on (if Forge is listed but still refused, remove it with "−", add /Applications/Forge.app with "+", then quit and reopen Forge).';
+
+/** Fail clearly instead of seeing a blank desktop or clicking into nothing. */
+async function requirePermission(kind: 'screenRecording' | 'accessibility') {
+  let p = await permissions();
+  if (!p[kind]) p = await requestPermissions().catch(() => p); // the first time, ask macOS (adds Forge to the list)
+  if (kind === 'screenRecording' && !p.screenRecording)
+    throw new Error(`Forge doesn't have Screen Recording permission, so it can't see Bambu Studio. ${PERMISSION_HELP.replace('Privacy & Security,', 'Privacy & Security → Screen & System Audio Recording,')}`);
+  if (kind === 'accessibility' && !p.accessibility)
+    throw new Error(`Forge doesn't have Accessibility permission, so its clicks and typing in Bambu Studio are ignored. ${PERMISSION_HELP.replace('Privacy & Security,', 'Privacy & Security → Accessibility,')}`);
 }
 
 async function bambuWindow(): Promise<Win> {
@@ -92,6 +117,7 @@ async function assertSafeTarget(x: number, y: number) {
 
 /** Screenshot Bambu Studio's main window (plus any dialogs on top of it). Returns a PNG path. */
 export async function screenshot(outPath: string, maxWidth = 1400): Promise<{ path: string; width: number; height: number; note: string }> {
+  await requirePermission('screenRecording');
   await activateBambu();
   const win = await bambuWindow();
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -120,6 +146,7 @@ function toScreen(x: number, y: number): [number, number] {
 }
 
 export async function click(x: number, y: number, button: 'left' | 'right' = 'left', count = 1) {
+  await requirePermission('accessibility');
   const [sx, sy] = toScreen(x, y);
   await assertSafeTarget(x, y);
   await activateBambu();
@@ -128,6 +155,7 @@ export async function click(x: number, y: number, button: 'left' | 'right' = 'le
 }
 
 export async function drag(x1: number, y1: number, x2: number, y2: number) {
+  await requirePermission('accessibility');
   const [a, b] = toScreen(x1, y1);
   const [c, d] = toScreen(x2, y2);
   await activateBambu();
@@ -137,6 +165,7 @@ export async function drag(x1: number, y1: number, x2: number, y2: number) {
 }
 
 export async function scroll(x: number, y: number, dy: number) {
+  await requirePermission('accessibility');
   const [sx, sy] = toScreen(x, y);
   await activateBambu();
   await assertBambuAt(sx, sy);
@@ -144,6 +173,7 @@ export async function scroll(x: number, y: number, dy: number) {
 }
 
 export async function typeText(text: string) {
+  await requirePermission('accessibility');
   await activateBambu();
   await assertBambuFront();
   await helper('type', text);
@@ -173,6 +203,7 @@ export function keyAllowed(combo: string): boolean {
 
 export async function key(combo: string) {
   if (!keyAllowed(combo)) throw new Error(`${combo} is not allowed. Only plain keys and Bambu shortcuts like cmd+r, cmd+z, cmd+1…6 are.`);
+  await requirePermission('accessibility');
   await activateBambu();
   await helper('key', combo.toLowerCase().replace(/\s+/g, '').replace(/command/g, 'cmd'));
 }

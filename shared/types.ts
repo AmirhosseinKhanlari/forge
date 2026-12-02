@@ -560,6 +560,35 @@ export interface SliceResult {
   log?: string;
 }
 
+/** A .3mf the project produced (what Bambu Studio opens). */
+export interface ThreeMfFile {
+  path: string;
+  name: string;
+  mtime: number;
+  size: number;
+  kind: 'export' | 'slice' | 'print' | 'plates';
+  /** Model version it was made from, when the file name or slice folder says. */
+  versionId?: string;
+}
+
+/** A .3mf read back for the viewer: its parts as placed on one plate, with filament colours. */
+export interface ThreeMfView {
+  path: string;
+  name: string;
+  mtime: number;
+  glbPath: string;
+  plate: number;
+  plates: { index: number; objects: string[]; timeSeconds?: number | null; timeText?: string | null; weightG?: number | null; filaments: { id: number; type?: string; color?: string; usedG: number }[]; supportUsed?: boolean | null }[];
+  parts: { name: string; object: string; extruder: number; color: string; filament?: string | null; faces: number; painted: boolean }[];
+  faces: number;
+  extents: [number, number, number];
+  bed: [number, number, number];
+  printer?: string | null;
+  plateType?: string | null;
+  colours: string[];
+  sliced: boolean;
+}
+
 export type ExportFormat = 'stl' | 'obj' | 'ply' | 'glb' | '3mf' | 'off' | 'step';
 
 // ---------------------------------------------------------------- settings + agent
@@ -611,4 +640,5 @@ export type AgentEvent =
   | { type: 'error'; projectId: string; message: string }
   | { type: 'project-updated'; project: Project }
   | { type: 'busy'; projectId: string; busy: boolean; label?: string }
-  | { type: 'agent'; projectId: string; running: boolean };
+  | { type: 'agent'; projectId: string; running: boolean }
+  | { type: 'show-3mf'; projectId: string; path: string | null };

@@ -1,4 +1,6 @@
 import type {
+  ThreeMfFile,
+  ThreeMfView,
   SupportPlan,
   AdaptiveLayersResult,
   AddonKind,
@@ -56,6 +58,7 @@ export interface SystemStatus {
   pythonReady: boolean;
   computerUseHelper: boolean;
   accessibility: boolean;
+  screenRecording: boolean;
   freecad: boolean;
 }
 
@@ -103,6 +106,11 @@ export interface ForgeAPI {
     edit(projectId: string, op: string, args: Record<string, unknown>, label: string): Promise<Project>;
     analyze(projectId: string, versionId?: string): Promise<PrintAnalysis>;
     exportDialog(projectId: string, format: ExportFormat): Promise<string | null>;
+    /** The project's .3mf files (slices, exports, plates), newest first. */
+    list3mf(projectId: string): Promise<ThreeMfFile[]>;
+    /** Read a project .3mf for the viewer: a GLB of one plate plus parts, colours and print stats. */
+    view3mf(projectId: string, file: string, plate?: number): Promise<ThreeMfView>;
+    revealFile(file: string): Promise<void>;
   };
   slicing: {
     printers(): Promise<Printer[]>;
@@ -199,6 +207,8 @@ export interface ForgeAPI {
   system: {
     status(): Promise<SystemStatus>;
     openPrivacy(kind: 'accessibility' | 'screen'): Promise<void>;
+    /** Ask macOS for Accessibility and Screen Recording (adds Forge to both lists). */
+    requestPermissions(): Promise<{ accessibility: boolean; screenRecording: boolean }>;
     fileUrl(absPath: string): string;
   };
   onEvent(cb: (ev: AgentEvent) => void): () => void;

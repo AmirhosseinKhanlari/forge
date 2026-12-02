@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ForgeScene } from '../lib/scene';
-import { api, getState, guard, refreshSlice, setActiveVersion, setState, toast, useStore, type ViewMode } from '../lib/state';
-import type { Assembly, Comment } from '../../shared/types';
+import { api, getState, guard, refreshSlice, setActiveVersion, setState, show3mf, showModel, toast, useStore, type ViewMode } from '../lib/state';
+import { ago } from '../lib/time';
+import type { Assembly, Comment, ThreeMfFile, ThreeMfView } from '../../shared/types';
 import { Icon } from './Icon';
 import { ToolPanel } from './ToolPanel';
 import { setScene } from '../lib/sceneRef';
@@ -24,6 +25,107 @@ function partsFor(dir: string, a: Assembly) {
   return a.parts
     .filter((p) => p.kind === 'part')
     .map((p) => ({ url: api().system.fileUrl(`${dir}/${p.assembledFile}`), explode: p.explode }));
+}
+
+const KIND_LABEL: Record<ThreeMfFile['kind'], string> = { export: 'Export', slice: 'Slice', print: 'Print file', plates: 'Plates' };
+
+/** What the shown .3mf contains, as Bambu Studio will open it. */
+function ThreeMfCard(props: {
+  view: ThreeMfView;
+  file?: ThreeMfFile;
+  following: boolean;
+  activeVersion?: { id: string; createdAt: number };
+  versions: string[];
+  onPlate: (n: number) => void;
+  onClose: () => void;
+}) {
+  const { view: v, file, activeVersion } = props;
+  const plate = v.plates.find((p) => p.index === v.plate);
+  const at = file?.mtime ?? v.mtime;
+  const from = file?.versionId && props.versions.includes(file.versionId) ? file.versionId : null;
+  const older = activeVersion && at < activeVersion.createdAt && from !== activeVersion.id;
+  const idx = v.plates.findIndex((p) => p.index === v.plate);
+  // one row per filament, with the parts printed in it
+  const byFilament = new Map<number, { color: string; filament?: string | null; parts: string[] }>();
+  for (const p of v.parts) {
+    const e = byFilament.get(p.extruder) ?? { color: p.color, filament: p.filament, parts: [] };
+    e.parts.push(p.name + (p.painted ? ' (painted)' : ''));
+    byFilament.set(p.extruder, e);
+  }
+  const grams = (ext: number) => plate?.filaments.find((f) => f.id === ext)?.usedG;
+  return (
+    <div className="float glass statsbox tmf-card">
+      <div className="tmf-head">
+        <span className="kind-chip">{file ? KIND_LABEL[file.kind] : '3MF'}</span>
+        <span className="tmf-name" title={v.path}>
+          {v.name}
+        </span>
+        <button className="tb-btn tmf-x" title="Back to the model" onClick={props.onClose}>
+          <Icon name="x" size={13} />
+        </button>
+      </div>
+      <div className="tmf-sub">
+        {ago(at)}
+        {from ? ` · made from ${from}` : ''}
+        {props.following ? ' · newest' : ''}
+      </div>
+      {older && <div className="tmf-warn">Older than the model you're editing ({activeVersion!.id}). Re-export to include later changes.</div>}
+      {v.plates.length > 1 && (
+        <div className="r">
+          <span className="k">Plate</span>
+          <span className="v tmf-plates">
+            <button className="tb-btn" disabled={idx <= 0} onClick={() => props.onPlate(v.plates[idx - 1].index)}>
+              ‹
+            </button>
+            {v.plate} of {v.plates.length}
+            <button className="tb-btn" disabled={idx >= v.plates.length - 1} onClick={() => props.onPlate(v.plates[idx + 1].index)}>
+              ›
+            </button>
+          </span>
+        </div>
+      )}
+      <div className="tmf-fils">
+        {[...byFilament.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([ext, f]) => (
+            <div key={ext} className="tmf-fil" title={f.filament ?? undefined}>
+              <span className="sw" style={{ background: f.color }} />
+              <span className="tmf-parts">{f.parts.join(', ')}</span>
+              <span className="k">
+                {ext}
+                {grams(ext) !== undefined ? ` · ${grams(ext)!.toFixed(1)} g` : ''}
+              </span>
+            </div>
+          ))}
+      </div>
+      <div className="r">
+        <span className="k">Size</span>
+        <span className="v">{v.extents.map((x) => x.toFixed(1)).join(' × ')} mm</span>
+      </div>
+      <div className="r">
+        <span className="k">Print</span>
+        <span className="v">{v.sliced && plate?.timeText ? `${plate.timeText} · ${plate.weightG?.toFixed(1) ?? '?'} g${plate.supportUsed ? ' · supports' : ''}` : 'not sliced yet'}</span>
+      </div>
+      {v.plateType && (
+        <div className="r">
+          <span className="k">Plate type</span>
+          <span className="v">{v.plateType}</span>
+        </div>
+      )}
+      <div className="r">
+        <span className="k">Faces</span>
+        <span className="v">{v.faces.toLocaleString()}</span>
+      </div>
+      <div className="row" style={{ marginTop: 8, gap: 6 }}>
+        <button className="btn sm" onClick={() => guard(() => api().slicing.openFile(v.path))}>
+          <Icon name="open" size={13} /> Open in Bambu Studio
+        </button>
+        <button className="btn sm ghost" title="Show in Finder" onClick={() => guard(() => api().models.revealFile(v.path))}>
+          <Icon name="folder" size={13} />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 const FEATURE_NAMES =['Outer wall', 'Inner wall', 'Overhang wall', 'Sparse infill', 'Solid infill', 'Top', 'Bottom', 'Support', 'Support interface', 'Bridge', 'Other'];
@@ -66,7 +168,14 @@ export function Viewer() {
   const [pinScreen, setPinScreen] = useState<Record<string, { x: number; y: number; visible: boolean; occluded: boolean }>>({});
   const [draft, setDraft] = useState<{ point: [number, number, number]; normal: [number, number, number]; x: number; y: number } | null>(null);
   const [openPin, setOpenPin] = useState<string | null>(null);
-  const [menu, setMenu] = useState<null | 'recent' | 'more' | 'export'>(null);
+  const [menu, setMenu] = useState<null | 'recent' | 'more' | 'export' | '3mf'>(null);
+  const files3mf = useStore((s) => (s.projectId ? s.files3mf[s.projectId] : undefined)) ?? [];
+  const source = useStore((s) => (s.projectId ? s.viewSource[s.projectId] : undefined)) ?? { kind: 'model' as const };
+  // the .3mf on screen (path null = follow the newest one)
+  const target3mf = source.kind === '3mf' ? source.path ?? files3mf[0]?.path ?? null : null;
+  const plate3mf = source.kind === '3mf' ? source.plate ?? 0 : 0;
+  const [view3mf, setView3mf] = useState<ThreeMfView | null>(null);
+  const showing3mf = !!target3mf;
   const [loading, setLoading] = useState(false);
   const lastFitKey = useRef<string>('');
   const painting = useRef(false);
@@ -93,6 +202,7 @@ export function Viewer() {
   const version = project?.versions.find((v) => v.id === project.activeVersion) ?? project?.versions[project.versions.length - 1];
   const printer = printers.find((p) => p.id === project?.printerId) ?? printers[0];
   const comments = (project?.comments ?? []).filter((c) => !c.resolved || openPin === c.id);
+  const shownComments = showing3mf ? [] : comments;
   const readiness = version ? project?.readiness?.[version.id] : undefined;
   const readinessScore = readiness?.score;
   const readinessColor = readiness ? (readiness.verdict === 'ready' ? 'var(--good)' : readiness.verdict === 'review' ? 'var(--warn)' : 'var(--bad)') : undefined;
@@ -148,8 +258,9 @@ export function Viewer() {
 
   useEffect(() => sceneRef.current?.setDark(dark), [dark]);
   useEffect(() => {
-    if (printer) sceneRef.current?.setBed(printer.bed, showBed);
-  }, [printer?.id, showBed, dark]);
+    const bed = showing3mf && view3mf ? view3mf.bed : printer?.bed;
+    if (bed) sceneRef.current?.setBed(bed, showBed);
+  }, [printer?.id, showBed, dark, showing3mf ? view3mf?.bed.join() : '']);
   useEffect(() => sceneRef.current?.applyMode(viewMode), [viewMode]);
 
   // wall-thickness heat map: computed by the mesh engine on demand
@@ -243,13 +354,39 @@ export function Viewer() {
   // 3D pin markers for the images the AI looks at (open pins on the version in the viewer)
   const pinKey = (project?.comments ?? []).map((c) => `${c.id}:${c.n}:${c.resolved ? 1 : 0}:${c.versionId}`).join('|') + version?.id;
   useEffect(() => {
-    sceneRef.current?.setPins((project?.comments ?? []).filter((c) => !c.resolved));
-  }, [pinKey]);
+    sceneRef.current?.setPins(showing3mf ? [] : (project?.comments ?? []).filter((c) => !c.resolved));
+  }, [pinKey, showing3mf]);
 
-  // load the active version
+  // load the active version, or the .3mf being shown
+  const fileMtime = files3mf.find((f) => f.path === target3mf)?.mtime;
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
+    let alive = true;
+    if (project && target3mf) {
+      const fitKey = `${project.id}:3mf:${target3mf}`;
+      setLoading(true);
+      api()
+        .models.view3mf(project.id, target3mf, plate3mf)
+        .then(async (v) => {
+          if (!alive) return;
+          await s.loadModel(api().system.fileUrl(v.glbPath), lastFitKey.current !== fitKey);
+          if (!alive) return;
+          lastFitKey.current = fitKey;
+          setLoadedKey(`3mf:${v.path}:${v.plate}`);
+          setView3mf(v);
+        })
+        .catch((e) => {
+          if (!alive) return;
+          toast(`Could not show ${target3mf.split('/').pop()}: ${e.message}`, 'error');
+          showModel(project.id);
+        })
+        .finally(() => alive && setLoading(false));
+      return () => {
+        alive = false;
+      };
+    }
+    setView3mf(null);
     if (!project || !version) {
       s.loadModel(null, false);
       return;
@@ -259,12 +396,25 @@ export function Viewer() {
     setLoading(true);
     s.loadModel(url, lastFitKey.current !== fitKey)
       .then(() => {
+        if (!alive) return;
         lastFitKey.current = fitKey;
         setLoadedKey(`${project.id}:${version.id}`);
       })
-      .catch((e) => toast(`Could not load ${version.id}: ${e.message}`, 'error'))
-      .finally(() => setLoading(false));
-  }, [project?.id, version?.id]);
+      .catch((e) => alive && toast(`Could not load ${version.id}: ${e.message}`, 'error'))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [project?.id, version?.id, target3mf, plate3mf, fileMtime]);
+
+  // tools work on a model version: using one while a 3MF is shown goes back to the model
+  const needsModel = annotating || protecting || isPainting || !!assemblyView || viewMode === 'thickness' || viewMode === 'layers' || viewMode === 'diff';
+  useEffect(() => {
+    if (needsModel && project && getState().viewSource[project.id]?.kind === '3mf') showModel(project.id);
+  }, [needsModel]);
+  useEffect(() => {
+    if (toolPanel && project && getState().viewSource[project.id]?.kind === '3mf') showModel(project.id);
+  }, [toolPanel]);
 
   // supports overlay from the last slice
   useEffect(() => {
@@ -283,7 +433,7 @@ export function Viewer() {
       })
       .catch(() => s.setSupports(null));
   }, [slice?.supportPreviewPath]);
-  const analysisMode = viewMode === 'layers' || viewMode === 'thickness' || viewMode === 'overhang' || !!assemblyView;
+  const analysisMode = viewMode === 'layers' || viewMode === 'thickness' || viewMode === 'overhang' || !!assemblyView || showing3mf;
   useEffect(() => sceneRef.current?.setSupportsVisible(showSupports && !analysisMode), [showSupports, analysisMode]);
 
   // keep pins glued to the model
@@ -445,6 +595,55 @@ export function Viewer() {
           </select>
         </span>
         <div className="sep" />
+        {project && version && files3mf.length > 0 && (
+          <>
+            <span className="src-switch">
+              <button className={`seg ${!showing3mf ? 'on' : ''}`} title={`Show the model (${version.id}), the version you edit`} onClick={() => showModel(project.id)}>
+                <Icon name="cube" size={13} /> {version.id}
+              </button>
+              <button
+                className={`seg ${showing3mf ? 'on' : ''}`}
+                title="Show a .3mf the way Bambu Studio opens it: placement, parts and filament colours"
+                onClick={() => (showing3mf ? setMenu(menu === '3mf' ? null : '3mf') : show3mf(project.id, null))}
+              >
+                <Icon name="printer" size={13} /> 3MF
+                {!showing3mf && files3mf[0].mtime > (version.createdAt ?? 0) && <span className="new-dot" title="A .3mf newer than this model version" />}
+              </button>
+              <button className="seg chev" title="Choose a .3mf" onClick={() => setMenu(menu === '3mf' ? null : '3mf')}>
+                <Icon name="chevDown" size={13} />
+              </button>
+              {menu === '3mf' && (
+                <div className="menu" style={{ top: 40, left: 0, width: 'min(460px, calc(100cqw - 40px))', maxHeight: 420, overflowY: 'auto' }}>
+                  <div className="label">Project files Bambu Studio opens</div>
+                  <button
+                    className={`item ${source.kind === '3mf' && source.path === null ? 'active' : ''}`}
+                    onClick={() => (setMenu(null), show3mf(project.id, null))}
+                  >
+                    <Icon name="refresh" size={15} /> Always the newest
+                    <span className="r">follows new exports</span>
+                  </button>
+                  <hr />
+                  {files3mf.map((f) => (
+                    <button
+                      key={f.path}
+                      className={`item ${source.kind === '3mf' && source.path === f.path ? 'active' : ''}`}
+                      title={f.path}
+                      onClick={() => (setMenu(null), show3mf(project.id, f.path))}
+                    >
+                      <span className="kind-chip">{KIND_LABEL[f.kind]}</span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{f.name}</span>
+                      <span className="r">
+                        {ago(f.mtime)}
+                        {Date.now() - f.mtime > 3600_000 ? ` · ${new Date(f.mtime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </span>
+            <div className="sep" />
+          </>
+        )}
         <button className={`tb-btn ${showBed ? 'on' : ''}`} title="Printer bed" onClick={() => setState({ showBed: !showBed })}>
           <Icon name="bed" size={16} />
         </button>
@@ -460,7 +659,18 @@ export function Viewer() {
         </button>
       </div>
 
-      {version && stats && (
+      {showing3mf && view3mf && project && (
+        <ThreeMfCard
+          view={view3mf}
+          file={files3mf.find((f) => f.path === view3mf.path)}
+          following={source.kind === '3mf' && source.path === null}
+          activeVersion={version}
+          versions={project.versions.map((v) => v.id)}
+          onPlate={(n) => show3mf(project.id, source.kind === '3mf' ? source.path : null, n)}
+          onClose={() => showModel(project.id)}
+        />
+      )}
+      {!showing3mf && version && stats && (
         <div className="float glass statsbox">
           <div className="r">
             <span className="k">Size</span>
@@ -492,8 +702,12 @@ export function Viewer() {
       {/* top-right: export / open */}
       {version && (
         <div className="float glass topright">
-          <button className="tb-btn" title="Open in Bambu Studio" onClick={() => project && guard(() => api().slicing.openInBambu(project.id))}>
-            <Icon name="open" size={16} /> Bambu Studio
+          <button
+            className="tb-btn"
+            title={showing3mf && view3mf ? `Open ${view3mf.name} in Bambu Studio` : 'Open in Bambu Studio'}
+            onClick={() => project && guard<unknown>(() => (showing3mf && view3mf ? api().slicing.openFile(view3mf.path) : api().slicing.openInBambu(project.id)))}
+          >
+            <Icon name="open" size={16} /> <span className="tb-label">Bambu Studio</span>
           </button>
           <button className="tb-btn" title="Export" onClick={() => setMenu(menu === 'export' ? null : 'export')}>
             <Icon name="share" size={16} />
@@ -597,7 +811,7 @@ export function Viewer() {
         </div>
       )}
       {viewMode === 'layers' && !toolpathsPath && version && (
-        <div className="float glass busy-pill" style={{ cursor: 'pointer' }} onClick={() => setState({ toolPanel: 'slice' })}>
+        <div className="float glass busy-pill" style={{ cursor: 'pointer', pointerEvents: 'auto' }} onClick={() => setState({ toolPanel: 'slice' })}>
           Slice first to see the layers
         </div>
       )}
@@ -639,7 +853,7 @@ export function Viewer() {
       )}
 
       {/* pins */}
-      {comments.map((c: Comment) => {
+      {shownComments.map((c: Comment) => {
         const sp = pinScreen[c.id];
         if (!sp || !sp.visible) return null;
         return (

@@ -152,7 +152,8 @@ export class ForgeScene {
       if (!m.isMesh) return;
       if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals();
       const mats = Array.isArray(m.material) ? m.material : [m.material];
-      if (mats.some((mt: any) => mt.map)) this.textured = true;
+      // textured, painted (vertex colours) or a solid colour (a 3MF part in its filament colour); untinted white = plain mesh
+      if (mats.some((mt: any) => mt.map || mt.vertexColors || (mt.color && mt.color.getHex() !== 0xffffff))) this.textured = true;
       this.originalMaterials.set(m, m.material);
       m.castShadow = true;
     });
