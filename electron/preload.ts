@@ -14,6 +14,7 @@ const api: ForgeAPI = {
     trash: inv('projects:trash') as any,
     deleteVersion: inv('projects:deleteVersion') as any,
     reveal: inv('projects:reveal') as any,
+    saveThumb: inv('projects:saveThumb') as any,
   },
   chat: {
     load: inv('chat:load') as any,
@@ -86,6 +87,10 @@ const api: ForgeAPI = {
     readPaint: inv('supports:readPaint') as any,
     suggested: inv('supports:suggested') as any,
     clear: inv('supports:clear') as any,
+  },
+  fins: {
+    generate: inv('fins:generate') as any,
+    remove: inv('fins:remove') as any,
   },
   studio: {
     cutout: inv('studio:cutout') as any,

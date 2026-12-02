@@ -168,6 +168,51 @@ export interface Project {
   supportPaint?: SupportPaint;
   /** Last support optimisation result. */
   supportPlan?: SupportPlan;
+  /** Breakaway support fins for one version (support-fins), and the options they were made with. */
+  fins?: FinsState;
+}
+
+/** Options for support fins (a subset of support-fins' settings, in its units). */
+export interface FinsOptions {
+  /** auto: fins where a wall reaches; full: walls under every overhang auto leaves bare. */
+  mode: 'auto' | 'full';
+  /** Overhang angle from vertical that needs a fin, degrees (30-70). */
+  thresholdDeg: number;
+  /** Air between fin top and part, mm (0.1-0.4; wider for PETG). */
+  gapMm: number;
+  /** Tine grip 0-100 (0 = the default, light). */
+  tineDensity: number;
+  /** How much of a wide flat underside gets walls, 0-100. Forge uses 100: at the tool's 50 the
+   *  middle of a wide shelf is left to bridge, which Forge's toolpath check flags. */
+  coverage: number;
+  /** Bed pad under the fins. */
+  pad: 'off' | 'auto' | 'light' | 'sure';
+  /** Braces that tie tall, slender parts' sides (off by default). */
+  sway: boolean;
+}
+
+export interface FinsStats {
+  walls: number;
+  tines: number;
+  /** Overhangs a fin cannot reach this way up (left to bridge or droop). */
+  unserved: number;
+  /** Pieces that start in mid-air. */
+  floating: number;
+  grams: number;
+  pieces: number;
+  /** Protected areas a fin or tine touches (they would leave marks there). */
+  protectedHits: number;
+  summary: string;
+}
+
+export interface FinsState {
+  versionId: string;
+  /** relative to the project folder: fins/<version>.stl, in the version's coordinates */
+  file: string;
+  options: FinsOptions;
+  stats: FinsStats;
+  tool: string; // support-fins version
+  createdAt: number;
 }
 
 export interface SupportPaint {
@@ -181,7 +226,9 @@ export interface SupportCandidate {
   id: string;
   orientation: string; // "as is", "upside down", "tilted 35°"…
   rotation: number[][]; // 3×3
-  strategy: 'none' | 'painted' | 'build-plate' | 'everywhere';
+  strategy: 'none' | 'painted' | 'build-plate' | 'everywhere' | 'fins';
+  /** Fin placement the candidate was tested with (strategy 'fins'). */
+  finsMode?: 'auto' | 'full';
   ok: boolean; // passed every hard check
   reasons: string[]; // why it failed, or notes
   supportG: number;
@@ -380,6 +427,9 @@ export interface ProjectSummary {
   updatedAt: number;
   pinned?: boolean;
   thumbnail?: string;
+  /** Model version the thumbnail shows (Forge renders it), and when it was saved. */
+  thumbVersion?: string;
+  thumbAt?: number;
   versions: number;
 }
 
@@ -416,8 +466,9 @@ export interface Printer {
 
 export interface SliceSettings {
   layerHeight: number;
-  /** 'painted' = supports only where enforcers are painted (manual / optimizer). */
-  supports: 'none' | 'build-plate' | 'everywhere' | 'painted';
+  /** 'painted' = supports only where enforcers are painted (manual / optimizer). 'fins' = breakaway
+   *  support fins joined to the model (support-fins), slicer supports off. */
+  supports: 'none' | 'build-plate' | 'everywhere' | 'painted' | 'fins';
   supportType: 'tree' | 'normal';
   supportAngle: number;
   walls: number;
@@ -443,6 +494,8 @@ export interface SliceSettings {
   paintFacesPath?: string;
   /** Uint8 per face: 0 none, 1 enforce support, 2 block support (set by the app from project.supportPaint). */
   supportPaintPath?: string;
+  /** Fins STL in the model's coordinates (set by Forge when supports = 'fins'). */
+  finsPath?: string;
   /** Raw Bambu FILAMENT profile keys (e.g. nozzle_temperature, filament_retraction_length, filament_wipe). */
   filamentOverrides?: Record<string, string>;
   /** Raw Bambu MACHINE profile keys (e.g. z_hop_types). */

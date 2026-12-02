@@ -31,6 +31,7 @@ import * as cu from '../computer.ts';
 import { getSettings } from '../settings.ts';
 import { emit } from '../events.ts';
 import { list3mf, view3mf } from '../threemf.ts';
+import { generateFins, removeFins } from '../fins.ts';
 import type { Turn } from './session.ts';
 
 /**
@@ -344,7 +345,7 @@ Units mm, Z up, bed at z=0.`,
       'Slice the active model with the real Bambu Studio engine for the project printer (headless), then analyse the G-code: places the slicer dropped (too thin), plastic laid on thin air, layers too fast to cool, and where supports touch the model. Returns time, grams, warnings and that report; saves a ready-to-open .3mf. Defaults: 0.2 mm layers, tree supports on build plate only at 20° (or the calibrated angle), 2 walls, 10% gyroid, Bambu PLA Basic. overrides = raw Bambu process keys (string values).',
     shape: {
       layerHeight: z.number().min(0.04).max(0.4).optional(),
-      supports: z.enum(['none', 'build-plate', 'everywhere', 'painted']).optional(),
+      supports: z.enum(['none', 'build-plate', 'everywhere', 'painted', 'fins']).optional(),
       supportType: z.enum(['tree', 'normal']).optional(),
       supportAngle: z.number().min(0).max(90).optional(),
       walls: z.number().int().min(1).max(10).optional(),
@@ -904,10 +905,10 @@ Units mm, Z up, bed at z=0.`,
   {
     name: 'optimize_supports',
     description:
-      'Find the best way to support the active model: tries several orientations (as is, upside down, the best tilts) × strategies (no supports, supports ONLY where needed via painted enforcers, auto from the plate, auto everywhere), slices EVERY candidate with Bambu and verifies the real toolpaths. Candidates with plastic printed into air, dropped details or supports on protected surfaces are rejected; the passing one with the least support (then time) wins. Takes 1–4 minutes. apply=true then re-orients if needed, saves the support painting and slices the winner. Explain the trade-off (support grams, time, where supports touch) to the user.',
-    shape: { apply: z.boolean().optional(), allow_reorient: z.boolean().optional(), thorough: z.boolean().optional() },
-    run: async ({ apply, allow_reorient, thorough }, ctx) => {
-      const plan = await sup.optimizeSupports(ctx.projectId, { allowReorient: allow_reorient !== false, thorough: !!thorough });
+      'Find the best way to support the active model: tries several orientations (as is, upside down, the best tilts) × strategies (no supports, supports ONLY where needed via painted enforcers, auto from the plate, auto everywhere, support fins), slices EVERY candidate with Bambu and verifies the real toolpaths. Candidates with plastic printed into air, dropped details or supports on protected surfaces are rejected; the passing one with the least support (then time) wins. Takes 1–4 minutes. apply=true then re-orients if needed, saves the support painting and slices the winner. Explain the trade-off (support grams, time, where supports touch) to the user.',
+    shape: { apply: z.boolean().optional(), allow_reorient: z.boolean().optional(), thorough: z.boolean().optional(), try_fins: z.boolean().optional() },
+    run: async ({ apply, allow_reorient, thorough, try_fins }, ctx) => {
+      const plan = await sup.optimizeSupports(ctx.projectId, { allowReorient: allow_reorient !== false, thorough: !!thorough, fins: try_fins !== false });
       const rows = plan.candidates
         .slice(0, 10)
         .map((c) => `${c.ok ? 'PASS' : 'fail'} ${c.id}: ${c.orientation}, ${c.strategy}: support ${c.supportG.toFixed(1)} g, total ${c.filamentG.toFixed(1)} g, ${c.timeText}${c.reasons.length ? ` (${c.reasons.join('; ')})` : ''}`);
@@ -922,6 +923,42 @@ Units mm, Z up, bed at z=0.`,
       }
       const shots = apply ? await viewerSnapshot(ctx.projectId, ['iso', 'front'], { showSupports: true }).catch(() => []) : [];
       return { text, images: shots };
+    },
+  },
+  {
+    name: 'support_fins',
+    description:
+      'Breakaway support fins (support-fins, MIT, runs locally, free): thin walls that stand 0.2 mm off the part, held by one-layer tines that fuse into it and snap off, added to the model so Bambu\'s own supports stay off. Usually much less support plastic and far fewer contact marks than tree supports; best for parts printed tilted or on edge and for mechanical parts; very shallow overhangs (and some organic details) are left unsupported, so ALWAYS slice with supports="fins" afterwards (slice_model) and check the toolpath report before recommending them. action "make" makes or re-makes fins for the active version (mode auto|full: full adds walls under every overhang auto leaves bare; threshold_deg overhang angle 30-70; gap_mm 0.1-0.4, 0.3 for PETG; tine_density 0-100; sway for tall thin parts); "remove" deletes them. Returns walls, tines, grams and overhangs no fin reached. optimize_supports already compares fins with the other strategies.',
+    shape: {
+      action: z.enum(['make', 'remove']),
+      mode: z.enum(['auto', 'full']).optional(),
+      threshold_deg: z.number().min(30).max(70).optional(),
+      gap_mm: z.number().min(0.1).max(0.4).optional(),
+      tine_density: z.number().min(0).max(100).optional(),
+      sway: z.boolean().optional(),
+    },
+    run: async ({ action, mode, threshold_deg, gap_mm, tine_density, sway }, ctx) => {
+      if (action === 'remove') {
+        removeFins(ctx.projectId);
+        return { text: 'Support fins removed.' };
+      }
+      const opts: Record<string, unknown> = {};
+      if (mode) opts.mode = mode;
+      if (threshold_deg !== undefined) opts.thresholdDeg = threshold_deg;
+      if (gap_mm !== undefined) opts.gapMm = gap_mm;
+      if (tine_density !== undefined) opts.tineDensity = tine_density;
+      if (sway !== undefined) opts.sway = sway;
+      const f = await generateFins(ctx.projectId, opts);
+      const st = f.stats;
+      const shots = f.file ? await viewerSnapshot(ctx.projectId, ['iso', 'front'], { showSupports: true }).catch(() => []) : [];
+      return {
+        text:
+          `${st.summary}\n${f.file ? `${st.walls} walls, ${st.tines} tines, ${st.grams.toFixed(1)} g of fins on ${f.versionId}. ` : ''}` +
+          (st.unserved ? `${st.unserved} overhang(s) too shallow for a fin this way up. ` : '') +
+          (st.protectedHits ? `Fins touch ${st.protectedHits} protected area(s). ` : '') +
+          (f.file ? 'Next: slice_model with supports="fins" and read the toolpath report.' : ''),
+        images: shots,
+      };
     },
   },
   {

@@ -20,6 +20,9 @@ extraResources:
   # Absolute path of the source tree, so the app uses its python/ and python/.venv (written by package.sh)
   - from: build/forge-home.json
     to: forge-home.json
+  # support-fins (MIT), run by electron/fins.ts
+  - from: vendor/support-fins
+    to: support-fins
   - from: native/build
     to: native
     filter:

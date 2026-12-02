@@ -29,7 +29,7 @@ export function Sidebar() {
         openMenu(p, e.clientX, e.clientY);
       }}
     >
-      <div className="thumb">{p.thumbnail ? <img src={api().system.fileUrl(p.thumbnail)} /> : <Icon name="cube" size={15} />}</div>
+      <div className="thumb">{p.thumbnail ? <img src={`${api().system.fileUrl(p.thumbnail)}?v=${p.thumbAt ?? 0}`} alt="" draggable={false} /> : <Icon name="cube" size={20} />}</div>
       <div className="meta">
         {renaming === p.id ? (
           <input

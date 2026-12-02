@@ -437,6 +437,9 @@ function Composer() {
   const pendingPins = useStore((s) => s.pendingPins);
   const [text, setText] = usePanelState('Composer.text', '');
   const [images, setImages] = usePanelState<string[]>('Composer.images', []);
+  // model files dropped or pasted into the chat: shown at once, imported in the background
+  const [files, setFiles] = usePanelState<ModelAttachment[]>('Composer.files', []);
+  const patchFile = (id: string, patch: Partial<ModelAttachment>) => setFiles((xs) => xs.map((f) => (f.id === id ? { ...f, ...patch } : f)));
   const [drag, setDrag] = useState(false);
   const [models, setModels] = useState<{ value: string; displayName: string }[]>([]);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -463,6 +466,10 @@ function Composer() {
   }, [text]);
 
   const addFiles = async (files: File[]) => {
+    const models = files
+      .filter((f) => MODEL_RE.test(f.name))
+      .map((f) => ({ id: Math.random().toString(36).slice(2, 10), name: f.name, size: f.size, status: 'importing' as const, file: f }));
+    if (models.length) setFiles((xs) => [...xs, ...models.map(({ file: _f, ...m }) => m)]);
     const st = getState();
     let pid = st.projectId;
     if (!pid) {
@@ -478,23 +485,37 @@ function Composer() {
         const path = api().pathForFile(f);
         if (path) imgs.push(...(await api().inputs.importPaths(pid!, [path])));
         else imgs.push(await api().inputs.saveBuffer(pid!, f.name, await f.arrayBuffer()));
-      } else if (/\.(stl|obj|glb|gltf|ply|3mf|off)$/i.test(f.name)) {
+      } else if (MODEL_RE.test(f.name)) {
+        const m = models.find((x) => x.file === f)!;
         const path = api().pathForFile(f);
-        if (path) {
-          const proj = await guard(() => api().models.importPath(pid!, path));
-          if (proj) toast(`Imported ${f.name} as ${proj.activeVersion}`);
+        if (!path) {
+          patchFile(m.id, { status: 'error', error: 'Could not read this file' });
+          continue;
+        }
+        try {
+          const proj = await api().models.importPath(pid!, path);
+          patchFile(m.id, { status: 'done', versionId: proj.activeVersion });
+        } catch (e: any) {
+          patchFile(m.id, { status: 'error', error: String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') });
         }
       }
     }
     setImages((x) => [...x, ...imgs]);
   };
 
+  const importing = files.some((f) => f.status === 'importing');
+  const readyFiles = files.filter((f) => f.status === 'done');
   const submit = () => {
+    if (importing) return; // wait for the model to be in the project
     if (busy && !text.trim()) return;
-    if (!text.trim() && !images.length && !pendingPins.length) return;
-    sendMessage(text, images);
+    if (!text.trim() && !images.length && !pendingPins.length && !readyFiles.length) return;
+    // tell the AI which files the message is about (each import is already a model version)
+    const attached = readyFiles.map((f) => `Attached ${f.name} (imported as ${f.versionId}).`).join('\n');
+    const body = [attached, text.trim()].filter(Boolean).join('\n\n') || (readyFiles.length ? 'I attached a model.' : text);
+    sendMessage(body, images);
     setText('');
     setImages([]);
+    setFiles([]);
   };
 
   const modelValue = settings?.backend === 'openai' ? settings.openaiModel : settings?.claudeModel;
@@ -515,8 +536,23 @@ function Composer() {
           addFiles([...e.dataTransfer.files]);
         }}
       >
-        {(images.length > 0 || pins.length > 0) && (
+        {(images.length > 0 || pins.length > 0 || files.length > 0) && (
           <div className="attachments">
+            {files.map((f) => (
+              <div key={f.id} className={`file-chip ${f.status}`} title={f.error ?? (f.versionId ? `Imported as ${f.versionId}` : 'Importing…')}>
+                <div className="fi">{f.status === 'importing' ? <span className="spin" /> : <Icon name="cube" size={18} />}</div>
+                <div className="fm">
+                  <div className="fn">{f.name}</div>
+                  <div className="fs">
+                    {f.name.split('.').pop()!.toUpperCase()} · {fmtSize(f.size)}
+                    {f.status === 'importing' ? ' · importing…' : f.status === 'done' ? ` · ${f.versionId}` : ` · ${f.error ?? 'failed'}`}
+                  </div>
+                </div>
+                <button className="x" title="Remove from this message" onClick={() => setFiles((xs) => xs.filter((x) => x.id !== f.id))}>
+                  ×
+                </button>
+              </div>
+            ))}
             {images.map((im) => (
               <div className="attach" key={im}>
                 <img src={api().system.fileUrl(im)} />
@@ -622,7 +658,12 @@ function Composer() {
               <Icon name="stop" size={14} />
             </button>
           ) : (
-            <button className="send" disabled={!text.trim() && !images.length && !pins.length} onClick={submit} title="Send">
+            <button
+              className="send"
+              disabled={importing || (!text.trim() && !images.length && !pins.length && !readyFiles.length)}
+              onClick={submit}
+              title={importing ? 'Waiting for the model to import' : 'Send'}
+            >
               <Icon name="send" size={16} stroke={2.2} />
             </button>
           )}
@@ -631,6 +672,17 @@ function Composer() {
     </div>
   );
 }
+
+const MODEL_RE = /\.(stl|obj|glb|gltf|ply|3mf|off)$/i;
+interface ModelAttachment {
+  id: string;
+  name: string;
+  size: number;
+  status: 'importing' | 'done' | 'error';
+  versionId?: string;
+  error?: string;
+}
+const fmtSize = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
 export function ChatPanel() {
   const messages = useStore((s) => s.messages);

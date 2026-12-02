@@ -26,6 +26,7 @@ import * as supports from './supports.ts';
 import { emitRaw } from './events.ts';
 import { ensureGcode3mf } from './ops.ts';
 import { list3mf, view3mf } from './threemf.ts';
+import { generateFins, removeFins } from './fins.ts';
 import { BAMBU_BIN, nativeHelper, pythonBin } from './paths.ts';
 
 const IMAGE_EXT = /\.(png|jpe?g|webp)$/i;
@@ -70,6 +71,7 @@ export function registerIpc() {
     return project;
   });
   handle('projects:reveal', (id: string) => shell.openPath(store.getProject(id).dir));
+  handle('projects:saveThumb', (id: string, versionId: string, png: ArrayBuffer) => store.saveThumb(id, versionId, Buffer.from(png)));
 
   // chat
   handle('chat:load', (projectId: string) => store.loadChat(projectId));
@@ -292,6 +294,14 @@ export function registerIpc() {
   });
 
   // supports
+  handle('fins:generate', async (projectId: string, options) => {
+    await generateFins(projectId, options ?? undefined);
+    return store.getProject(projectId);
+  });
+  handle('fins:remove', (projectId: string) => {
+    removeFins(projectId);
+    return store.getProject(projectId);
+  });
   handle('supports:optimize', (projectId: string, opts) => supports.optimizeSupports(projectId, opts ?? {}));
   handle('supports:apply', async (projectId: string, id?: string) => {
     const r = await supports.applySupportPlan(projectId, id);

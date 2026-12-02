@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { GcodeReport, ModelVersion, SliceResult, SliceSettings, SupportCandidate, SupportPaint, SupportPlan } from '../shared/types.ts';
+import type { FinsOptions, GcodeReport, ModelVersion, SliceResult, SliceSettings, SupportCandidate, SupportPaint, SupportPlan } from '../shared/types.ts';
+import { DEFAULT_FINS, generateFins, makeFins } from './fins.ts';
 import { call } from './worker.ts';
 import { getProject, projectPath, uid, updateProject, versionFile } from './store.ts';
 import { activeProtect, currentFile, DEFAULT_SLICE, meshEdit, printerFor } from './ops.ts';
@@ -59,6 +60,8 @@ export interface OptimizeOptions {
   allowReorient?: boolean; // default true
   thorough?: boolean; // more orientations
   supportType?: 'tree' | 'normal';
+  /** Also try support fins in each orientation (default true). */
+  fins?: boolean;
 }
 
 export async function optimizeSupports(projectId: string, opts: OptimizeOptions = {}): Promise<SupportPlan> {
@@ -127,6 +130,18 @@ export async function optimizeSupports(projectId: string, opts: OptimizeOptions 
         const c = await evaluate(`o${ri}-${strategy}`, label, rot, strategy, model, maskPath, prot, base, printer.id, work);
         candidates.push(c);
       }
+      // support fins (breakaway walls joined to the model) as another option for this orientation
+      if (mask.neededAreaMm2 >= 2 && opts.fins !== false) {
+        status(`Testing ${label} · support fins (${candidates.length + 1})…`);
+        const finOpts = { ...DEFAULT_FINS, ...(p.fins?.options ?? {}) };
+        let c = await evaluateFins(`o${ri}-fins`, label, rot, model, prot, base, printer.id, work, finOpts);
+        // Auto leaves some overhang to bridge; if that prints into air, Full coverage puts walls under it
+        if (c && !c.ok && c.airRed > 0 && finOpts.mode !== 'full') {
+          status(`Testing ${label} · support fins, full coverage (${candidates.length + 1})…`);
+          c = (await evaluateFins(`o${ri}-fins-full`, label, rot, model, prot, base, printer.id, work, { ...finOpts, mode: 'full' })) ?? c;
+        }
+        if (c) candidates.push(c);
+      }
       // auto everywhere only if nothing in this orientation passed
       if (!candidates.some((c) => c.id.startsWith(`o${ri}-`) && c.ok) && mask.neededAreaMm2 >= 2) {
         status(`Testing ${label} · supports everywhere…`);
@@ -158,11 +173,50 @@ export async function optimizeSupports(projectId: string, opts: OptimizeOptions 
     return plan;
   } finally {
     emit({ type: 'busy', projectId, busy: false });
+    // every candidate was a trial slice (often 1 GB or more in all); the plan keeps only the numbers and
+    // applying it re-slices, so nothing here is needed afterwards
+    fs.rmSync(work, { recursive: true, force: true });
   }
 }
 
+/** Fins for one candidate orientation, sliced and checked like every other option (null: none needed). */
+async function evaluateFins(
+  id: string,
+  orientation: string,
+  rotation: Mat3,
+  model: string,
+  prot: { point: number[]; normal: number[]; radiusMm: number }[],
+  base: SliceSettings,
+  printerId: string,
+  work: string,
+  options?: FinsOptions,
+): Promise<SupportCandidate | null> {
+  const finsPath = path.join(work, `${id}.stl`);
+  let st;
+  try {
+    st = await makeFins(model, finsPath, options ?? DEFAULT_FINS, nozzleOf(printerId), base.layerHeight ?? 0.2, prot as any);
+  } catch (e: any) {
+    return failed(id, orientation, rotation, 'fins', [`support fins failed: ${String(e?.message ?? e).slice(0, 120)}`]);
+  }
+  if (st.empty) return null;
+  const c = await evaluate(id, orientation, rotation, 'fins', model, '', prot, base, printerId, work, { finsPath }, st);
+  c.finsMode = (options ?? DEFAULT_FINS).mode;
+  if (st.unserved && c.ok) c.reasons.push(`${st.unserved} overhang${st.unserved === 1 ? '' : 's'} too shallow for a fin (the toolpath check passed them)`);
+  return c;
+}
+
+const nozzleOf = (printerId: string) => Number(/(\d+(?:\.\d+)?) nozzle/.exec(printerId)?.[1] ?? 0.4);
+
 function strategyText(s: SupportCandidate['strategy']) {
-  return s === 'none' ? 'no supports' : s === 'painted' ? 'supports only where needed' : s === 'build-plate' ? 'auto supports from the plate' : 'auto supports everywhere';
+  return s === 'none'
+    ? 'no supports'
+    : s === 'fins'
+      ? 'support fins'
+      : s === 'painted'
+        ? 'supports only where needed'
+        : s === 'build-plate'
+          ? 'auto supports from the plate'
+          : 'auto supports everywhere';
 }
 
 function failed(id: string, orientation: string, rotation: Mat3, strategy: SupportCandidate['strategy'], reasons: string[]): SupportCandidate {
@@ -180,18 +234,21 @@ async function evaluate(
   base: SliceSettings,
   printerId: string,
   work: string,
+  extra: Partial<SliceSettings> = {},
+  fins?: { grams: number; tines: number; protectedHits: number },
 ): Promise<SupportCandidate> {
   const outDir = path.join(work, id);
   fs.mkdirSync(outDir, { recursive: true });
   // blockers apply to every strategy; enforcers only matter for 'painted'
   let paintPath: string | undefined = maskPath;
-  if (strategy !== 'painted') {
+  if (strategy === 'fins') paintPath = undefined; // the slicer's supports are off: nothing to block
+  else if (strategy !== 'painted') {
     const m = new Uint8Array(fs.readFileSync(maskPath));
     const blocksOnly = m.map((x) => (x === 2 ? 2 : 0));
     paintPath = blocksOnly.some((x) => x === 2) ? path.join(work, `${id}-blocks.bin`) : undefined;
     if (paintPath) fs.writeFileSync(paintPath, Buffer.from(blocksOnly));
   }
-  const settings: SliceSettings = { ...base, supports: strategy, ...(paintPath ? { supportPaintPath: paintPath } : {}) };
+  const settings: SliceSettings = { ...base, supports: strategy, ...(paintPath ? { supportPaintPath: paintPath } : {}), ...extra };
   let res: SliceResult;
   try {
     res = await call<SliceResult>('slice', { in: model, printerId, settings, outDir, bambuStudio: BAMBU_BIN, exportProject: false }, 15 * 60_000);
@@ -201,23 +258,27 @@ async function evaluate(
   if (!res.ok) return failed(id, orientation, rotation, strategy, ['Bambu could not slice it']);
   let rep: GcodeReport | undefined;
   try {
-    rep = await call<GcodeReport>('gcodeReport', { gcode: res.gcodePath, model, modelOffset: res.modelOffset ?? [0, 0], outDir, lineWidth: 0.42 }, 5 * 60_000);
+    rep = await call<GcodeReport>('gcodeReport', { gcode: res.gcodePath, model, modelOffset: res.modelOffset ?? [0, 0], outDir, lineWidth: 0.42, fins: extra.finsPath }, 5 * 60_000);
   } catch {
     rep = undefined;
   }
   const airRed = rep?.air.filter((i) => i.severity === 'red').length ?? 0;
   const airAmber = rep?.air.filter((i) => i.severity === 'amber').length ?? 0;
   const missingRed = rep?.missing.filter((i) => i.severity === 'red').length ?? 0;
-  const protectedContacts = supportsOnProtected(rep, prot.map((q, i) => ({ id: String(i), point: q.point as any, normal: q.normal as any, radiusMm: q.radiusMm, label: `area ${i + 1}`, createdAt: 0 }))).length;
+  const protectedContacts =
+    supportsOnProtected(rep, prot.map((q, i) => ({ id: String(i), point: q.point as any, normal: q.normal as any, radiusMm: q.radiusMm, label: `area ${i + 1}`, createdAt: 0 }))).length +
+    (fins?.protectedHits ?? 0);
   const reasons: string[] = [];
   if (!rep) reasons.push('toolpath analysis failed');
   if (airRed) reasons.push(`${airRed} place${airRed === 1 ? '' : 's'} printed into air`);
   if (missingRed) reasons.push(`${missingRed} detail${missingRed === 1 ? '' : 's'} dropped by the slicer`);
   if (protectedContacts) reasons.push('supports touch a protected surface');
   const ok = !!rep && airRed === 0 && missingRed === 0 && protectedContacts === 0;
-  const supportG = res.supportG ?? 0;
+  // fins print as model plastic, so the slicer doesn't count them as support: use their own weight
+  const supportG = fins ? fins.grams : res.supportG ?? 0;
+  const contacts = fins ? fins.tines : rep?.supportContacts.length ?? 0;
   // least support first; amber droop and support marks on the model count a little; time breaks ties
-  const score = supportG * 10 + airAmber * 4 + (rep?.supportContacts.length ?? 0) * 0.01 + res.timeSeconds / 600;
+  const score = supportG * 10 + airAmber * 4 + contacts * 0.01 + res.timeSeconds / 600;
   if (ok && airAmber) reasons.push(`${airAmber} minor droop spot${airAmber === 1 ? '' : 's'}`);
   return {
     id,
@@ -234,7 +295,7 @@ async function evaluate(
     airAmber,
     missingRed,
     protectedContacts,
-    supportContacts: rep?.supportContacts.length ?? 0,
+    supportContacts: contacts,
     score: ok ? score : score + 1e6,
   };
 }
@@ -251,6 +312,14 @@ export async function applySupportPlan(projectId: string, candidateId?: string):
   if (!sameRot(c.rotation, I3)) {
     const r = await meshEdit(projectId, 'transform', { ops: [{ type: 'matrix', matrix: mat4(c.rotation) }] }, `Oriented ${c.orientation} for optimal supports`);
     version = r.versions[0];
+  }
+  if (c.strategy === 'fins') {
+    // fins for the version actually printed, with the options the search used
+    await generateFins(projectId, { ...DEFAULT_FINS, ...(getProject(projectId).fins?.options ?? {}), mode: c.finsMode ?? 'auto' });
+    updateProject(projectId, { supportPlan: { ...plan, appliedVersion: version.id } });
+    const slice = await sliceAndAnalyze(projectId, { supports: 'fins', supportAngle: undefined });
+    emit({ type: 'project-updated', project: getProject(projectId) });
+    return { version, slice };
   }
   // support paint for the version actually printed (computed on its own file, so face order matches)
   const fresh = getProject(projectId);

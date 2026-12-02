@@ -394,7 +394,7 @@ function Slice() {
       </div>
       <div className="field">
         <label>Supports</label>
-        <Seg value={cfg.supports} onChange={(v) => set({ supports: v })} options={[['none', 'None'], ['build-plate', 'Plate'], ['everywhere', 'All'], ['painted', 'Painted']]} />
+        <Seg value={cfg.supports} onChange={(v) => set({ supports: v })} options={[['none', 'None'], ['build-plate', 'Plate'], ['everywhere', 'All'], ['painted', 'Painted'], ['fins', 'Fins']]} />
         <button className="btn sm ghost" style={{ marginTop: 6 }} onClick={() => setState({ toolPanel: 'supports' })}>
           <Icon name="sparkle" size={12} /> Find optimal supports…
         </button>

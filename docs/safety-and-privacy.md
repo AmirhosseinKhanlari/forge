@@ -25,6 +25,10 @@ When the agent operates Bambu Studio:
 - keystrokes go through an allowlist, so quit and close shortcuts are blocked;
 - it can be turned off in **Settings → General**.
 
+## Third-party code
+
+- **support-fins** (MIT, `vendor/support-fins`, pinned build with its commit and SHA-256) makes support fins. Forge runs it with Node's permission model: it may read only its own folder and one job folder, and write only that job folder. Its engine makes no network requests.
+
 ## Keys and data
 
 - API keys are encrypted with the macOS Keychain (Electron `safeStorage`). The UI only ever sees the last four characters.

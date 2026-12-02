@@ -130,11 +130,23 @@ The **version menu** (clock button, bottom left of the viewer) lists every versi
 
 ![Supports panel](images/supports-panel.png)
 
-Three modes:
+Four modes:
 
-- **Optimal (AI).** Forge tries several orientations (as is, upside down, the best tilts) with no supports, supports only where needed, and automatic supports. It slices every option in Bambu Studio and checks the real toolpaths. Options that print into air, drop detail or touch protected surfaces are rejected, and **the one with the least support wins**.
+- **Optimal.** Forge tries several orientations (as is, upside down, the best tilts) with no supports, supports only where needed, automatic supports and support fins. It slices every option in Bambu Studio and checks the real toolpaths. Options that print into air, drop detail or touch protected surfaces are rejected, and **the one with the least support wins**.
 - **Manual.** Paint green where supports must go and red where they must never touch, with brush or region fill. **Suggest** pre-paints what's truly needed. Unsaved painting is kept if you switch away.
 - **Automatic.** Bambu Studio decides, from the build plate or everywhere.
+- **Fins.** Thin breakaway walls that stand 0.2 mm off the part, held by one-layer *tines* that snap off, added to the model so Bambu's own supports stay off ([support-fins](https://github.com/gittrahan/support-fins), MIT, run on your Mac). They usually need far less plastic than tree supports and touch the part only at the tines. They suit parts printed tilted or on edge best; very shallow overhangs get no fin, so Forge always slices and checks the toolpaths. The fins show in orange in the viewer.
+
+| Fins setting | What it does |
+|---|---|
+| Placement | Auto: fins where a wall reaches. Full coverage: walls under every overhang Auto leaves bare |
+| Overhang angle | how steep an overhang needs a fin (default 45°) |
+| Gap to the part | air between fin and part: 0.2 mm for PLA, 0.3 mm for PETG |
+| Wide-face coverage | how much of a wide flat underside gets walls. Forge uses 100%: at 50% the middle of a wide shelf is left to bridge, which the toolpath check flags |
+| Tine grip | how strongly the tines hold the part |
+| Sway braces | ribs that hold tall, thin parts steady |
+
+On the reindeer, fins used 3.9 g against 10 g of tree supports, with nothing printed into air. If you edit the model, slicing with fins makes them again for the new version.
 
 ## Slicing
 

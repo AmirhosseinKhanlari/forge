@@ -1,4 +1,5 @@
 import type {
+  FinsOptions,
   ThreeMfFile,
   ThreeMfView,
   SupportPlan,
@@ -81,6 +82,8 @@ export interface ForgeAPI {
     /** Delete one model version (its files go to the macOS Trash). */
     deleteVersion(id: string, versionId: string): Promise<Project>;
     reveal(id: string): Promise<void>;
+    /** Save the sidebar thumbnail rendered by the viewer for this version (PNG bytes). */
+    saveThumb(id: string, versionId: string, png: ArrayBuffer): Promise<void>;
   };
   chat: {
     load(projectId: string): Promise<ChatMessage[]>;
@@ -177,6 +180,11 @@ export interface ForgeAPI {
     readPaint(projectId: string): Promise<ArrayBuffer | null>;
     suggested(projectId: string): Promise<ArrayBuffer>;
     clear(projectId: string): Promise<Project>;
+  };
+  /** Breakaway support fins (support-fins), joined to the model instead of slicer supports. */
+  fins: {
+    generate(projectId: string, options?: Partial<FinsOptions>): Promise<Project>;
+    remove(projectId: string): Promise<Project>;
   };
   studio: {
     cutout(projectId: string, image: string, white?: boolean): Promise<string>;

@@ -42,6 +42,14 @@ function save(p: Project) {
   byId.set(p.id, p);
 }
 
+/** The sidebar picture of a project: a render of its active version, made by the viewer. */
+export function saveThumb(projectId: string, versionId: string, png: Buffer) {
+  const p = getProject(projectId);
+  if (png.length < 100 || png.length > 4_000_000 || png.subarray(1, 4).toString() !== 'PNG') throw new Error('not a PNG thumbnail');
+  fs.writeFileSync(path.join(p.dir, 'thumb.png'), png);
+  fs.writeFileSync(path.join(p.dir, 'thumb.json'), JSON.stringify({ versionId, at: Date.now() }));
+}
+
 export function listProjects(): ProjectSummary[] {
   const out: ProjectSummary[] = [];
   for (const entry of fs.readdirSync(root(), { withFileTypes: true })) {
@@ -53,13 +61,23 @@ export function listProjects(): ProjectSummary[] {
       p.dir = path.join(root(), entry.name); // survive folder moves
       byId.set(p.id, p);
       const thumb = path.join(p.dir, 'thumb.png');
+      let thumbAt: number | undefined;
+      let thumbVersion: string | undefined;
+      try {
+        thumbAt = fs.statSync(thumb).mtimeMs;
+        thumbVersion = JSON.parse(fs.readFileSync(path.join(p.dir, 'thumb.json'), 'utf8')).versionId;
+      } catch {
+        /* no thumbnail, or one from a provider */
+      }
       out.push({
         id: p.id,
         name: p.name,
         updatedAt: p.updatedAt,
         pinned: p.pinned,
         versions: p.versions.length,
-        thumbnail: fs.existsSync(thumb) ? thumb : undefined,
+        thumbnail: thumbAt ? thumb : undefined,
+        thumbVersion,
+        thumbAt,
       });
     } catch {
       /* skip unreadable */

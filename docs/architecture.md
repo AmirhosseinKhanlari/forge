@@ -46,6 +46,7 @@ The renderer is sandboxed. Everything it can do goes through the typed `ForgeAPI
 | `studio.ts` | background removal, adaptive layers, strength, paint, add-ons, renders, turntables, PDFs |
 | `hub.ts` | **the only code path that spends provider credits**: approval → submit → poll → download → new version |
 | `providers/` | Meshy, Rodin and Tripo adapters: option schemas, cost maths, validation, submit and poll |
+| `fins.ts` | support fins: runs the vendored support-fins tool (sandboxed Node, no network), stores fins per version, re-makes them after edits |
 | `rodinAccess.ts` | learns the Rodin plan's API access level and fits requests to it |
 | `agent/` | Claude Agent SDK backend (in-process MCP server with the Forge tools), OpenAI backend, system prompt |
 | `computer.ts` | computer use, restricted to Bambu Studio (see [Safety](safety-and-privacy.md)) |
@@ -72,6 +73,8 @@ A long-lived process speaking JSON lines (`forge_worker.py`), run with `python -
 | `printcheck.py` | wall-thickness field, thicken (self-guarded), clean-up, G-code toolpath analysis (dropped geometry, printing into air, small layers, support contacts, first-layer footprint) |
 | `slicer.py` | flattens Bambu system profiles, applies settings and overrides, chooses the build plate, runs the CLI, parses the G-code |
 | `projectfile.py` | marks every setting Forge changed in the `.3mf`, and reads it back to verify |
+| `threemf.py` | reads a Bambu `.3mf` back for the viewer: parts on the plate, filament colours, print stats |
+| `fins.py` | weight, pieces and protected-surface contacts of support fins |
 | `supportopt.py`, `assembly.py`, `quality.py`, `stringing.py`, `create.py`, `exporters.py`, `scripting.py` | support masks, splits and joints, strength and adaptive layers, stringing risk, add-ons and templates, export formats, sandboxed agent scripts |
 
 ### Slicing

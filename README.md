@@ -76,6 +76,10 @@ npm run typecheck
 npm test             # provider adapters, TypeScript and the Python mesh/slicer engine
 ```
 
-The suites cover the provider adapters' option schemas and cost maths, the IPC contract, scoring, the mesh operations, slicing against the real Bambu Studio CLI, printability detectors and project-file settings. At the time of writing they run 151 tests.
+The suites cover the provider adapters' option schemas and cost maths, the IPC contract, scoring, the mesh operations, slicing against the real Bambu Studio CLI, printability detectors, project-file settings, 3MF reading and support fins. At the time of writing they run 163 tests.
+
+## Credits
+
+Support fins come from [support-fins](https://github.com/gittrahan/support-fins) by gittrahan ([printfins.com](https://printfins.com)), MIT licence, vendored unmodified in `vendor/support-fins`.
 
 <sub>Forge is a personal project. Meshy, Hyper3D Rodin, Tripo, Bambu Lab and Claude are trademarks of their owners. Forge is not affiliated with any of them.</sub>

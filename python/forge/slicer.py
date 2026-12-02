@@ -10,6 +10,7 @@ import subprocess
 import time
 
 import numpy as np
+import trimesh
 
 from .common import ForgeError, drop_and_center, geometry, in_path, load, out_dir, save
 from .projectfile import mark_project_settings, verify_project_settings
@@ -224,9 +225,10 @@ def apply_settings(proc: dict, s: dict) -> dict:
         proc["layer_height"] = f"{float(s['layerHeight']):g}"
     sup = s.get("supports")
     if sup is not None:
-        if sup not in ("none", "build-plate", "everywhere", "painted"):
-            raise ForgeError("settings.supports must be 'none', 'build-plate', 'everywhere' or 'painted'")
-        proc["enable_support"] = "0" if sup == "none" else "1"
+        if sup not in ("none", "build-plate", "everywhere", "painted", "fins"):
+            raise ForgeError("settings.supports must be 'none', 'build-plate', 'everywhere', 'painted' or 'fins'")
+        # fins are part of the model (settings.finsPath), so the slicer's own supports stay off
+        proc["enable_support"] = "0" if sup in ("none", "fins") else "1"
         proc["support_on_build_plate_only"] = "1" if sup == "build-plate" else "0"
     st = s.get("supportType")
     if st is not None and st not in ("tree", "normal"):
@@ -750,6 +752,32 @@ def _log_warnings(text: str) -> list[str]:
     return out[:30]
 
 
+def _fins_mesh(settings: dict):
+    """Support fins (from the support-fins tool, in the model's own coordinates), joined to the model.
+
+    They are printed as part of the model with the slicer's supports off: the walls stand 0.2 mm off
+    the part and one-layer tines fuse into it, the way support-fins' merged STL export prints them.
+    """
+    path = settings.get("finsPath")
+    if not path:
+        if settings.get("supports") == "fins":
+            raise ForgeError("supports are 'fins' but no settings.finsPath was given")
+        return None
+    if not os.path.isfile(path):
+        raise ForgeError(f"fins file does not exist: {path}")
+    m = trimesh.load(path, force="mesh", process=False)
+    if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
+        return None
+    return trimesh.Trimesh(vertices=np.asarray(m.vertices, dtype=np.float64), faces=np.asarray(m.faces), process=False)
+
+
+def _with_fins(paint, n_fins: int):
+    """Per-face paint for the model, extended with 'nothing' for the fin faces appended after it."""
+    if paint is None or n_fins <= 0:
+        return paint
+    return np.concatenate([paint, np.zeros(n_fins, dtype=paint.dtype)])
+
+
 def slice_model(args: dict) -> dict:
     src = in_path(args, "in")
     printer_id = args.get("printerId")
@@ -824,11 +852,18 @@ def slice_model(args: dict) -> dict:
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(src))[0]) or "model"
     if settings.get("supports") == "painted" and not settings.get("supportPaintPath"):
         warnings.append("supports are 'painted' but no settings.supportPaintPath was given: no supports")
+    fins = _fins_mesh(settings)
     if use_3mf:
         verts, faces, kept, n_raw = _input_mesh(src)
+        n_model = len(faces)
+        if fins is not None:
+            faces = np.vstack([faces, np.asarray(fins.faces) + len(verts)])
+            verts = np.vstack([verts, np.asarray(fins.vertices, dtype=verts.dtype)])
         b = np.array([verts.min(0), verts.max(0)])
     else:
         g = geometry(load(src))
+        if fins is not None:
+            g = trimesh.util.concatenate([g, fins])
         b = g.bounds
     ext = b[1] - b[0]
     if ext[0] > x1 - x0 or ext[1] > y1 - y0 or ext[2] > bed_h:
@@ -851,13 +886,13 @@ def slice_model(args: dict) -> dict:
             ranges = _height_ranges(settings["heightRanges"], height, str(proc.get("layer_height", layer)))
         paint = None
         if settings.get("paintFacesPath"):
-            paint = _load_paint(settings["paintFacesPath"], n_raw)[kept]
+            paint = _with_fins(_load_paint(settings["paintFacesPath"], n_raw)[kept], len(faces) - n_model)
             if len(paint) and int(paint.max()) >= len(fils):
                 raise ForgeError(f"the paint uses slot {int(paint.max()) + 1} but only {len(fils)} filament(s) are "
                                  "loaded; list every slot in settings.filamentSlots")
         sup_paint = None
         if settings.get("supportPaintPath"):
-            sup_paint = _load_paint(settings["supportPaintPath"], n_raw, "supportPaintPath")[kept]
+            sup_paint = _with_fins(_load_paint(settings["supportPaintPath"], n_raw, "supportPaintPath")[kept], len(faces) - n_model)
             if len(sup_paint) and int(sup_paint.max()) > 2:
                 raise ForgeError("support paint values must be 0 (none), 1 (enforce) or 2 (block)")
             if settings.get("supports") == "painted" and not (sup_paint == 1).any():

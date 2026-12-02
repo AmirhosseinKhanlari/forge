@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { ViewMode } from './state';
 
@@ -16,6 +17,9 @@ export class ForgeScene {
   private bed = new THREE.Group();
   private modelRoot = new THREE.Group();
   private supports: THREE.LineSegments | null = null;
+  /** Support fins joined to the model (support-fins), drawn in a warm tone so they read as support. */
+  private fins: THREE.Mesh | null = null;
+  private finsToken = 0;
   private originalMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   private textured = false;
   private mode: ViewMode = 'standard';
@@ -296,6 +300,28 @@ export class ForgeScene {
 
   setSupportsVisible(v: boolean) {
     if (this.supports) this.supports.visible = v;
+    if (this.fins) this.fins.visible = v;
+  }
+
+  /** Show support fins (an STL in model coordinates), or remove them with null. */
+  async setFins(url: string | null, visible = true) {
+    const token = ++this.finsToken;
+    if (this.fins) {
+      this.scene.remove(this.fins);
+      this.fins.geometry.dispose();
+      this.fins = null;
+    }
+    if (!url) return;
+    const geo = await new STLLoader().loadAsync(url);
+    if (token !== this.finsToken) {
+      geo.dispose();
+      return;
+    }
+    geo.computeVertexNormals();
+    this.fins = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xe8a45a, roughness: 0.55, metalness: 0, transparent: true, opacity: 0.92 }));
+    this.fins.castShadow = true;
+    this.fins.visible = visible;
+    this.scene.add(this.fins);
   }
 
   /** Raycast the model at client coordinates. */
@@ -940,7 +966,9 @@ export class ForgeScene {
     const prevSize = this.renderer.getSize(new THREE.Vector2());
     const prevRatio = this.renderer.getPixelRatio();
     const supportsWas = this.supports?.visible;
+    const finsWas = this.fins?.visible;
     if (this.supports) this.supports.visible = !!opts.supports;
+    if (this.fins) this.fins.visible = !!opts.supports;
     this.pins.visible = !!opts.pins;
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(width, height, false);
@@ -960,6 +988,7 @@ export class ForgeScene {
       this.camera.updateProjectionMatrix();
       this.controls.update();
       if (this.supports && supportsWas !== undefined) this.supports.visible = supportsWas;
+      if (this.fins && finsWas !== undefined) this.fins.visible = finsWas;
     }
   }
 

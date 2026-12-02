@@ -111,16 +111,16 @@ a { color: var(--accent); }
 .side-section { padding: 10px 10px 4px; font-size: 11.5px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; }
 .side-list { flex: 1; overflow-y: auto; padding: 0 8px 16px; }
 .proj {
-  width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; text-align: left;
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 12px; margin-bottom: 2px; text-align: left;
   color: var(--ink-2); position: relative;
 }
 .proj:hover { background: var(--card); color: var(--ink); }
 .proj.active { background: var(--card); color: var(--ink); box-shadow: var(--shadow-1); }
-.proj .thumb { width: 30px; height: 30px; border-radius: 8px; background: var(--bg-sunk); flex: none; object-fit: cover; border: 1px solid var(--line); display: grid; place-items: center; color: var(--ink-4); overflow: hidden; }
-.proj .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.proj .thumb { width: 46px; height: 46px; border-radius: 10px; background: var(--bg-sunk); flex: none; object-fit: cover; border: 1px solid var(--line); display: grid; place-items: center; color: var(--ink-4); overflow: hidden; }
+.proj .thumb img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
 .proj .meta { min-width: 0; flex: 1; }
-.proj .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
-.proj .sub { font-size: 11px; color: var(--ink-3); }
+.proj .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 550; }
+.proj .sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
 .proj .more { opacity: .45; color: var(--ink-3); padding: 4px; border-radius: 6px; }
 .proj:hover .more { opacity: 1; }
 .proj .more:hover { background: var(--bg-sunk); }
@@ -232,6 +232,15 @@ a { color: var(--accent); }
 .composer textarea::placeholder { color: var(--ink-4); }
 .composer .attachments { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .attach { position: relative; }
+/* a model file attached to the message (like a file card in a chat app) */
+.file-chip { position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); min-width: 200px; max-width: 280px; }
+.file-chip .fi { width: 38px; height: 38px; border-radius: 9px; background: var(--bg-sunk); display: grid; place-items: center; color: var(--accent, var(--ink-2)); flex: none; }
+.file-chip .fm { min-width: 0; }
+.file-chip .fn { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-chip .fs { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-chip.error { border-color: var(--bad); }
+.file-chip.error .fs { color: var(--bad); }
+.file-chip .x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); color: var(--card); display: grid; place-items: center; font-size: 11px; }
 .attach img { width: 56px; height: 56px; border-radius: 9px; object-fit: cover; border: 1px solid var(--line); display: block; }
 .attach .x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); color: var(--card); display: grid; place-items: center; font-size: 11px; }
 .pin-ref { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px 0 4px; border-radius: 8px; background: var(--bg-sunk); font-size: 12px; }

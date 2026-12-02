@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ForgeScene } from '../lib/scene';
-import { api, getState, guard, refreshSlice, setActiveVersion, setState, show3mf, showModel, toast, useStore, type ViewMode } from '../lib/state';
+import { api, getState, guard, refreshProjects, refreshSlice, setActiveVersion, setState, show3mf, showModel, toast, useStore, type ViewMode } from '../lib/state';
 import { ago } from '../lib/time';
 import type { Assembly, Comment, ThreeMfFile, ThreeMfView } from '../../shared/types';
 import { Icon } from './Icon';
@@ -357,6 +357,24 @@ export function Viewer() {
     sceneRef.current?.setPins(showing3mf ? [] : (project?.comments ?? []).filter((c) => !c.resolved));
   }, [pinKey, showing3mf]);
 
+  // sidebar thumbnail: a clean render of the active version, made once per version
+  const makeThumb = async (pid: string, vid: string) => {
+    const st = getState();
+    const summary = st.projects.find((p) => p.id === pid);
+    if (!summary || summary.thumbVersion === vid) return;
+    if (st.viewMode !== 'standard' && st.viewMode !== 'clay') return; // heat maps would end up in the picture
+    await new Promise((r) => setTimeout(r, 300)); // not requestAnimationFrame: it never fires while the window is hidden
+    const s = sceneRef.current;
+    if (!s || !s.hasModel() || getState().projectId !== pid) return;
+    try {
+      const [url] = s.studioShots(['iso'], 192);
+      await api().projects.saveThumb(pid, vid, await (await fetch(url)).arrayBuffer());
+      refreshProjects();
+    } catch {
+      /* cosmetic only */
+    }
+  };
+
   // load the active version, or the .3mf being shown
   const fileMtime = files3mf.find((f) => f.path === target3mf)?.mtime;
   useEffect(() => {
@@ -399,6 +417,7 @@ export function Viewer() {
         if (!alive) return;
         lastFitKey.current = fitKey;
         setLoadedKey(`${project.id}:${version.id}`);
+        makeThumb(project.id, version.id);
       })
       .catch((e) => alive && toast(`Could not load ${version.id}: ${e.message}`, 'error'))
       .finally(() => alive && setLoading(false));
@@ -433,6 +452,13 @@ export function Viewer() {
       })
       .catch(() => s.setSupports(null));
   }, [slice?.supportPreviewPath]);
+  // support fins made for the version on screen
+  const finsFile = project?.fins && project.fins.file && project.fins.versionId === version?.id ? `${project.dir}/${project.fins.file}` : null;
+  const finsKey = finsFile ? `${finsFile}:${project?.fins?.createdAt}` : '';
+  useEffect(() => {
+    const hidden = viewMode === 'layers' || viewMode === 'thickness' || viewMode === 'overhang' || !!assemblyView || showing3mf;
+    sceneRef.current?.setFins(finsFile ? `${api().system.fileUrl(finsFile)}?v=${project?.fins?.createdAt ?? 0}` : null, getState().showSupports && !hidden).catch(() => {});
+  }, [finsKey]);
   const analysisMode = viewMode === 'layers' || viewMode === 'thickness' || viewMode === 'overhang' || !!assemblyView || showing3mf;
   useEffect(() => sceneRef.current?.setSupportsVisible(showSupports && !analysisMode), [showSupports, analysisMode]);
 
@@ -516,6 +542,24 @@ export function Viewer() {
     setState((s) => ({ project: p, pendingPins: send ? [...s.pendingPins, c.id] : s.pendingPins }));
     if (send) toast(`Pin #${c.n} added to your next message. Press Send in the chat.`);
   };
+
+  // printer pill: while a print is active, and for a few minutes after it ends (seen live), then it goes away
+  const ACTIVE = ['Printing', 'Preparing', 'Paused', 'Slicing'];
+  const pState = printerStatus?.state ?? '';
+  const prevState = useRef(pState);
+  const [endedUntil, setEndedUntil] = useState(0);
+  useEffect(() => {
+    const was = prevState.current;
+    prevState.current = pState;
+    if (ACTIVE.includes(was) && !ACTIVE.includes(pState)) {
+      const until = Date.now() + 3 * 60_000;
+      setEndedUntil(until);
+      const t = setTimeout(() => setEndedUntil(0), until - Date.now());
+      return () => clearTimeout(t);
+    }
+    if (ACTIVE.includes(pState)) setEndedUntil(0);
+  }, [pState]);
+  const showPrinterPill = ACTIVE.includes(pState) || endedUntil > Date.now();
 
   const stats = version?.stats;
   const fmt = (n?: number) => (n === undefined ? '–' : n.toLocaleString());
@@ -648,9 +692,9 @@ export function Viewer() {
           <Icon name="bed" size={16} />
         </button>
         <button
-          className={`tb-btn ${showSupports && slice ? 'on' : ''}`}
-          title={slice ? 'Supports from the last slice' : 'Slice first to see supports'}
-          onClick={() => (slice ? setState({ showSupports: !showSupports }) : setState({ toolPanel: 'slice' }))}
+          className={`tb-btn ${showSupports && (slice || finsFile) ? 'on' : ''}`}
+          title={finsFile ? 'Support fins and supports from the last slice' : slice ? 'Supports from the last slice' : 'Slice first to see supports'}
+          onClick={() => (slice || finsFile ? setState({ showSupports: !showSupports }) : setState({ toolPanel: 'slice' }))}
         >
           <Icon name="supports" size={16} />
         </button>
@@ -777,7 +821,7 @@ export function Viewer() {
           <span className="spin" /> {busy}
         </div>
       )}
-      {!busy && printerStatus?.online && (
+      {!busy && printerStatus?.online && showPrinterPill && (
         <div className="float glass printer-pill" title={printerStatus.errors?.join(', ') || 'Printer status (read-only)'}>
           <span className="dot" style={printerStatus.errors?.length ? { background: 'var(--bad)' } : undefined} />
           {printerStatus.state ?? 'Online'}

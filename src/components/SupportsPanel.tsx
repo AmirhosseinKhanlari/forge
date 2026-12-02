@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import { api, getState, guard, refreshSlice, setState, toast, useStore, usePanelState } from '../lib/state';
 import { scene } from '../lib/sceneRef';
-import type { SupportCandidate } from '../../shared/types';
+import type { FinsOptions, SupportCandidate } from '../../shared/types';
 import { Icon } from './Icon';
 
-type Mode = 'auto' | 'manual' | 'optimize';
+type Mode = 'auto' | 'manual' | 'optimize' | 'fins';
 const SUPPORT_COLORS = ['#d8d4cb', '#2f9e62', '#d64545']; // none, enforce, block
 
 function sameBytes(a: Uint8Array, b: Uint8Array) {
@@ -14,7 +14,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array) {
 }
 
 function strategyText(s: SupportCandidate['strategy']) {
-  return s === 'none' ? 'No supports' : s === 'painted' ? 'Only where needed' : s === 'build-plate' ? 'Auto from plate' : 'Auto everywhere';
+  return s === 'none' ? 'No supports' : s === 'fins' ? 'Support fins' : s === 'painted' ? 'Only where needed' : s === 'build-plate' ? 'Auto from plate' : 'Auto everywhere';
 }
 
 /** Supports: automatic, paint your own (enforce/block), or let Forge find the optimum by slicing every option. */
@@ -93,7 +93,8 @@ export function SupportsPanel() {
       <div className="seg" style={{ marginBottom: 12 }}>
         {(
           [
-            ['optimize', 'Optimal (AI)'],
+            ['optimize', 'Optimal'],
+            ['fins', 'Fins'],
             ['manual', 'Manual'],
             ['auto', 'Automatic'],
           ] as const
@@ -107,7 +108,7 @@ export function SupportsPanel() {
       {mode === 'optimize' && (
         <>
           <div className="help" style={{ marginBottom: 10 }}>
-            Forge tries several orientations (as is, upside down, the best tilts) with no supports, supports only where needed, and auto supports. It slices every option
+            Forge tries several orientations (as is, upside down, the best tilts) with no supports, supports only where needed, auto supports and support fins. It slices every option
             in Bambu Studio and checks the real toolpaths. Options that print into air, drop details or touch protected surfaces are rejected, and the least support wins.
           </div>
           <div className="field" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -161,7 +162,7 @@ export function SupportsPanel() {
                           work('Applying…', async () => {
                             const r = await api().supports.apply(project.id, c.id);
                             setState((s) => ({ project: r.project, lastSlice: { ...s.lastSlice, [project.id]: r.slice }, showSupports: true }));
-                            toast(`Applied: ${r.slice.timeText}, ${(r.slice.supportG ?? 0).toFixed(1)} g support`);
+                            toast(`Applied: ${r.slice.timeText}, ${(c.strategy === 'fins' ? c.supportG : r.slice.supportG ?? 0).toFixed(1)} g ${c.strategy === 'fins' ? 'of fins' : 'support'}`);
                           })
                         }
                       >
@@ -175,6 +176,8 @@ export function SupportsPanel() {
           )}
         </>
       )}
+
+      {mode === 'fins' && <FinsTab projectId={project.id} versionId={version.id} busy={busy} work={work} />}
 
       {mode === 'manual' && (
         <>
@@ -307,6 +310,128 @@ export function SupportsPanel() {
           )}
         </>
       )}
+    </>
+  );
+}
+
+const FIN_DEFAULTS: FinsOptions = { mode: 'auto', thresholdDeg: 45, gapMm: 0.2, tineDensity: 0, coverage: 100, pad: 'auto', sway: false };
+
+/**
+ * Support fins (support-fins by gittrahan, MIT): thin breakaway walls that stand 0.2 mm off the part,
+ * held by one-layer tines, added to the model so the slicer's own supports stay off.
+ */
+function FinsTab(props: { projectId: string; versionId: string; busy: string | null; work: (label: string, fn: () => Promise<unknown>) => Promise<void> }) {
+  const fins = useStore((s) => s.project?.fins);
+  const current = fins && fins.versionId === props.versionId ? fins : undefined;
+  const [o, setO] = usePanelState<FinsOptions>('SupportsPanel.fins', fins?.options ?? FIN_DEFAULTS);
+  const set = (patch: Partial<FinsOptions>) => setO({ ...o, ...patch });
+  const { busy, work, projectId } = props;
+  const st = current?.stats;
+  return (
+    <>
+      <div className="help" style={{ marginBottom: 10 }}>
+        Thin walls that stand 0.2 mm off the part, held by one-layer <b>tines</b> that snap off. They're added to the model, so Bambu's supports stay off: less plastic, and the
+        part only touches the fins at the tines. Best for parts printed tilted or on edge; very shallow overhangs are left to bridge.
+      </div>
+      <div className="field">
+        <label>Placement</label>
+        <div className="seg">
+          <button className={o.mode === 'auto' ? 'on' : ''} onClick={() => set({ mode: 'auto' })}>
+            Auto
+          </button>
+          <button className={o.mode === 'full' ? 'on' : ''} onClick={() => set({ mode: 'full' })} title="Walls under every overhang Auto leaves bare">
+            Full coverage
+          </button>
+        </div>
+      </div>
+      <div className="field">
+        <label>
+          Overhang angle <span style={{ color: 'var(--ink-4)', fontWeight: 400 }}>{o.thresholdDeg}°</span>
+        </label>
+        <input type="range" min={30} max={70} step={1} value={o.thresholdDeg} style={{ width: '100%' }} onChange={(e) => set({ thresholdDeg: Number(e.target.value) })} />
+      </div>
+      <div className="field">
+        <label>
+          Gap to the part <span style={{ color: 'var(--ink-4)', fontWeight: 400 }}>{o.gapMm.toFixed(2)} mm{o.gapMm >= 0.3 ? ' (PETG)' : ''}</span>
+        </label>
+        <input type="range" min={0.1} max={0.4} step={0.05} value={o.gapMm} style={{ width: '100%' }} onChange={(e) => set({ gapMm: Number(e.target.value) })} />
+      </div>
+      <div className="field">
+        <label>
+          Wide-face coverage <span style={{ color: 'var(--ink-4)', fontWeight: 400 }}>{o.coverage ?? 100}%</span>
+        </label>
+        <input type="range" min={0} max={100} step={5} value={o.coverage ?? 100} style={{ width: '100%' }} onChange={(e) => set({ coverage: Number(e.target.value) })} />
+      </div>
+      <div className="field">
+        <label>
+          Tine grip <span style={{ color: 'var(--ink-4)', fontWeight: 400 }}>{o.tineDensity === 0 ? 'light' : o.tineDensity}</span>
+        </label>
+        <input type="range" min={0} max={100} step={5} value={o.tineDensity} style={{ width: '100%' }} onChange={(e) => set({ tineDensity: Number(e.target.value) })} />
+      </div>
+      <div className="field" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <button className={`switch ${o.sway ? 'on' : ''}`} onClick={() => set({ sway: !o.sway })} />
+        <span style={{ fontSize: 12.5 }}>Sway braces for tall, thin parts</span>
+      </div>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button
+          className="btn primary sm"
+          disabled={!!busy}
+          onClick={() =>
+            work('Designing fins…', async () => {
+              const p = await api().fins.generate(projectId, o);
+              setState({ project: p, showSupports: true });
+              toast(p.fins?.stats.summary ?? 'Fins made.');
+            })
+          }
+        >
+          {busy === 'Designing fins…' ? <span className="spin" /> : <Icon name="sparkle" size={13} />} {current ? 'Re-make fins' : 'Make fins'}
+        </button>
+        <button
+          className="btn sm"
+          disabled={!!busy || (!!current && !current.file)}
+          title="Slice with the fins and Bambu's supports off, then check the toolpaths"
+          onClick={() =>
+            work('Slicing…', async () => {
+              if (!current) setState({ project: await api().fins.generate(projectId, o) });
+              const r = await api().slicing.slice(projectId, { supports: 'fins' });
+              setState((s) => ({ lastSlice: { ...s.lastSlice, [projectId]: r }, showSupports: true }));
+              const g = getState().project?.fins?.stats.grams ?? 0;
+              toast(r.ok ? `Sliced with support fins: ${r.timeText}, ${g.toFixed(1)} g of fins` : 'Slicing failed', r.ok ? undefined : 'error');
+            })
+          }
+        >
+          {busy === 'Slicing…' ? <span className="spin" /> : <Icon name="layers" size={13} />} Slice with fins
+        </button>
+      </div>
+      {st && current && (
+        <div className="card" style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 12.5, marginBottom: 4 }}>{st.summary}</div>
+          {current.file && (
+            <div className="cand-stats">
+              <span>{st.walls} walls</span>
+              <span>{st.tines} tines</span>
+              <span>{st.grams.toFixed(1)} g</span>
+            </div>
+          )}
+          {st.unserved > 0 && (
+            <div className="help" style={{ color: 'var(--warn)' }}>
+              {st.unserved} overhang{st.unserved === 1 ? ' is' : 's are'} too shallow for a fin this way up. Slice to check they bridge, try Full coverage, or tilt the part.
+            </div>
+          )}
+          {st.protectedHits > 0 && <div className="help" style={{ color: 'var(--bad)' }}>Fins touch a protected area: re-orient or shrink the protected area.</div>}
+          <button className="btn sm ghost" style={{ marginTop: 6 }} disabled={!!busy} onClick={() => guard(async () => setState({ project: await api().fins.remove(projectId) }))}>
+            Remove fins
+          </button>
+        </div>
+      )}
+      {fins && !current && <div className="help">The fins were made for {fins.versionId}. Make them again for this version (slicing with fins does it for you).</div>}
+      <div className="help" style={{ marginTop: 6 }}>
+        Fins by{' '}
+        <a href="https://github.com/gittrahan/support-fins" target="_blank" rel="noreferrer">
+          support-fins
+        </a>{' '}
+        (MIT), run on your Mac.
+      </div>
     </>
   );
 }

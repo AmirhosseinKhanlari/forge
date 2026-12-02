@@ -56,7 +56,7 @@ export async function analyzeSlice(projectId: string, res: SliceResult): Promise
   try {
     return await call<GcodeReport>(
       'gcodeReport',
-      { gcode: res.gcodePath, model: file, modelOffset: res.modelOffset ?? [0, 0], outDir, lineWidth: NOZZLE(printer.id) * 1.05, nozzleMm: NOZZLE(printer.id) },
+      { gcode: res.gcodePath, model: file, modelOffset: res.modelOffset ?? [0, 0], outDir, lineWidth: NOZZLE(printer.id) * 1.05, nozzleMm: NOZZLE(printer.id), fins: res.settings?.finsPath },
       5 * 60_000,
     );
   } catch {
@@ -390,6 +390,11 @@ export async function readiness(projectId: string, opts: ReadinessOptions = {}):
             );
           }
           const prot = supportsOnProtected(r, activeProtect(p));
+          // support fins print as part of the model, so the toolpath check can't see where their tines
+          // touch: use the fins' own contact check
+          const finHits = sliced.settings?.supports === 'fins' && p.fins && p.fins.versionId === p.activeVersion ? p.fins.stats.protectedHits : 0;
+          if (finHits)
+            prot.push({ kind: 'support-on-protected', severity: 'red', at: activeProtect(p)[0].point, message: `Support fins touch ${finHits} protected area${finHits === 1 ? '' : 's'}` });
           if (activeProtect(p).length)
             checks.push(
               check(

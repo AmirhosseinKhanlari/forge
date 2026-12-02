@@ -28,6 +28,7 @@ import { call } from './worker.ts';
 import { getSettings } from './settings.ts';
 import { BAMBU_BIN, BAMBU_RESOURCES } from './paths.ts';
 import { emit, getWindow } from './events.ts';
+import { ensureFins } from './fins.ts';
 
 /** Operations shared by the UI toolbar and the AI agent. Every model change makes a new version. */
 
@@ -207,7 +208,7 @@ export const DEFAULT_SLICE: SliceSettings = {
  * supports, a readiness re-check) keeps the walls, infill and other choices instead of resetting them to
  * the defaults. Per-model data (paint, variable layers, height ranges) is supplied fresh by the caller.
  */
-const PER_MODEL: (keyof SliceSettings)[] = ['variableLayers', 'heightRanges', 'paintFacesPath', 'supportPaintPath', 'filamentSlots'];
+const PER_MODEL: (keyof SliceSettings)[] = ['variableLayers', 'heightRanges', 'paintFacesPath', 'supportPaintPath', 'filamentSlots', 'finsPath'];
 export function inheritedSlice(p: Project): Partial<SliceSettings> {
   try {
     const last = JSON.parse(fs.readFileSync(path.join(p.dir, 'slices', 'last.json'), 'utf8'));
@@ -232,6 +233,12 @@ export async function slice(projectId: string, settings: Partial<SliceSettings> 
     if (prev && settings[k]) (s as any)[k] = { ...prev, ...settings[k] };
   }
   if (!s.plateType && getSettings().plateType) s.plateType = getSettings().plateType;
+  // support fins: made for this version (again, with the same options, after an edit)
+  if (s.supports === 'fins') {
+    const fp = await ensureFins(projectId, s.layerHeight);
+    if (fp) s.finsPath = fp;
+    else s.supports = 'none'; // nothing overhangs enough to need a fin
+  } else delete s.finsPath;
   emit({ type: 'busy', projectId, busy: true, label: 'Slicing in Bambu Studio…' });
   try {
     const res = await call<SliceResult>(
@@ -239,6 +246,8 @@ export async function slice(projectId: string, settings: Partial<SliceSettings> 
       { in: file, printerId: printer.id, settings: s, outDir: path.dirname(outDir), bambuStudio: BAMBU_BIN, exportProject: true },
       20 * 60_000,
     );
+    // the fins are part of what was sliced: keep them with the result for the toolpath check
+    if (s.finsPath) res.settings = { ...res.settings, supports: 'fins', finsPath: s.finsPath };
     const saved = { ...res, versionId: v.id };
     fs.writeFileSync(path.join(p.dir, 'slices', 'last.json'), JSON.stringify(saved, null, 1));
     if (res.projectPath) updateProject(projectId, {}); // bump updatedAt

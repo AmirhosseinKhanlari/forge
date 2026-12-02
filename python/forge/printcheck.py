@@ -963,6 +963,24 @@ class _AirMsg:
                 "re-orient the model.")
 
 
+def _on_fins(fins_path, pts2: np.ndarray, z: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Which sample points (model plastic only) lie on the support fins mesh."""
+    out = np.zeros(len(pts2), bool)
+    if not fins_path or not os.path.isfile(fins_path):
+        return out
+    fm = trimesh.load(fins_path, force="mesh")
+    if not isinstance(fm, trimesh.Trimesh) or len(fm.faces) == 0:
+        return out
+    n = int(min(2_000_000, max(20_000, fm.area / 0.02)))  # ~0.15 mm apart over the fin surfaces
+    fp, _ = trimesh.sample.sample_surface(fm, n, seed=0)
+    cand = np.flatnonzero(mask)
+    if not len(cand):
+        return out
+    d, _ = cKDTree(fp).query(np.column_stack([pts2[cand], z[cand]]), k=1, distance_upper_bound=0.6)
+    out[cand[np.isfinite(d)]] = True
+    return out
+
+
 def gcode_report(args: dict) -> dict:
     gpath = in_path(args, "gcode")
     mpath = in_path(args, "model")
@@ -1003,6 +1021,11 @@ def gcode_report(args: dict) -> dict:
     s_sup = np.isin(s_code, SUPPORT_CODES)
     s_mod = np.isin(s_code, MODEL_CODES)
     lay_start = np.searchsorted(s_lay, np.arange(nl + 1))
+    # Support fins (args.fins, an STL in model coordinates) print as model plastic, but they carry the
+    # part like support: the part's underside sits a designed gap above their tops. Plastic printed on
+    # the fins counts as support for the layers above.
+    s_fin = _on_fins(args.get("fins"), pts, lz[s_lay], s_mod)
+    s_carry = s_sup | s_fin
 
     def layer_pts(lo_z, hi_z, mask):
         """Sample points of layers with lo_z <= z <= hi_z restricted to mask."""
@@ -1038,7 +1061,7 @@ def gcode_report(args: dict) -> dict:
         q = pts[s:e][cm]
         h = lh[L]
         below_m = layer_pts(lz[L] - h - 0.06, lz[L] - 0.01, s_mod)
-        below_s = layer_pts(lz[L] - h - 0.6, lz[L] - 0.01, s_sup)
+        below_s = layer_pts(lz[L] - h - 0.6, lz[L] - 0.01, s_carry)
         bad = np.ones(len(q), bool)
         if len(below_m):
             d, _ = cKDTree(below_m).query(q, k=1, distance_upper_bound=r_steep)
@@ -1047,7 +1070,7 @@ def gcode_report(args: dict) -> dict:
             d, _ = cKDTree(below_s).query(q[bad], k=1, distance_upper_bound=r_sup)
             sub = np.flatnonzero(bad)
             bad[sub[np.isfinite(d)]] = False
-        cur = pts[s:e][s_sup[s:e]]
+        cur = pts[s:e][s_carry[s:e]]
         if bad.any() and len(cur):
             d, _ = cKDTree(cur).query(q[bad], k=1, distance_upper_bound=r_cur)
             sub = np.flatnonzero(bad)

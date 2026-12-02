@@ -36,6 +36,15 @@ export function nativeBinary(name: string): string {
   return path.join(appRoot(), 'native', 'build', name);
 }
 
+/** The vendored support-fins command line: bundled Resources/support-fins/ first, then the source tree. */
+export function finsCli(): string {
+  if (app.isPackaged) {
+    const bundled = path.join(process.resourcesPath, 'support-fins', 'support-fins.mjs');
+    if (fs.existsSync(bundled)) return bundled;
+  }
+  return path.join(appRoot(), 'vendor', 'support-fins', 'support-fins.mjs');
+}
+
 export function pythonBin(): string {
   const venv = path.join(pythonDir(), '.venv', 'bin', 'python');
   if (fs.existsSync(venv)) return venv;
