@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, guard, newProject, openProject, refreshProjects, setState, useStore } from '../lib/state';
+import { api, guard, newProject, openProject, refreshProjects, setState, useStore, openMake, openScan } from '../lib/state';
 import { Icon } from './Icon';
 import { ago } from '../lib/time';
 import type { ProjectSummary } from '../../shared/types';
@@ -80,6 +80,20 @@ export function Sidebar() {
         <button className="new-btn no-drag" onClick={() => setState({ generateOpen: true })} style={{ marginTop: 2 }}>
           <Icon name="sparkle" size={16} /> Image to 3D
         </button>
+        <div className="side-section no-drag" style={{ marginTop: 10 }}>Make</div>
+        {(
+          [
+            ['cube', 'Parametric part', () => openMake('parts')],
+            ['grid', 'Gridfinity, signs & decor', () => openMake('makers')],
+            ['palette', 'Photo painting', () => openMake('photo')],
+            ['phone', 'Scan an object', () => openScan()],
+            ['layers', 'Tune a filament', () => setState({ settingsOpen: 'filament' })],
+          ] as [string, string, () => void][]
+        ).map(([icon, label, go]) => (
+          <button key={label} className="new-btn no-drag" onClick={go} style={{ marginTop: 2 }}>
+            <Icon name={icon} size={16} /> {label}
+          </button>
+        ))}
       </div>
       <div className="side-list">
         {pinned.length > 0 && (

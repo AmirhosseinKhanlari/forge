@@ -71,6 +71,10 @@ export interface State {
   toolPanel: ToolPanel;
   settingsOpen: false | 'keys' | 'ai' | 'printer' | 'filament' | 'selling' | 'general';
   generateOpen: boolean;
+  /** Ask the Create panel to switch to this tab (set by sidebar / empty-state shortcuts). */
+  createTab: string | null;
+  /** Open the Generate drawer with the photo-scan section expanded. */
+  scanOpen: boolean;
   sidebarCollapsed: boolean;
   pendingPins: string[]; // comment ids queued for the next message
   toasts: { id: number; text: string; kind?: 'error' }[];
@@ -115,6 +119,8 @@ let state: State = {
   toolPanel: null,
   settingsOpen: false,
   generateOpen: false,
+  createTab: null,
+  scanOpen: false,
   sidebarCollapsed: false,
   pendingPins: [],
   toasts: [],
@@ -195,6 +201,16 @@ export function usePanelState<T>(key: string, init: T | (() => T), opts: { perVe
 }
 
 let toastId = 0;
+/** Open the Create panel on a tab (works before a project or model exists). */
+export function openMake(tab: 'parts' | 'makers' | 'texture' | 'photo' | 'add' | 'make' | 'templates') {
+  setState({ toolPanel: 'create', createTab: tab, generateOpen: false, assemblyView: null, annotating: false, protecting: false });
+}
+
+/** Open Generate with "Scan a real object from photos" expanded. */
+export function openScan() {
+  setState({ generateOpen: true, scanOpen: true });
+}
+
 export function toast(text: string, kind?: 'error') {
   const id = ++toastId;
   setState((s) => ({ toasts: [...s.toasts, { id, text, kind }] }));

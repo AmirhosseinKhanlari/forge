@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, getState, guard, sendMessage, setActiveVersion, setState, toast, useStore, usePanelState } from '../lib/state';
+import { api, getState, guard, sendMessage, setActiveVersion, setState, toast, useStore, usePanelState, openMake, openScan } from '../lib/state';
 import { renderMarkdown } from '../lib/markdown';
 import type { ChatMessage, ChatPart, ModelVersion, SliceResult } from '../../shared/types';
 import { Icon } from './Icon';
@@ -750,6 +750,21 @@ export function ChatPanel() {
               {(project?.versions.length ? SUGGESTIONS : ['Turn my image into a 120 mm tall print', 'Make a keychain from this logo', 'Generate a low-poly fox figurine']).map((s) => (
                 <button key={s} className="chip" onClick={() => sendMessage(s, [])}>
                   {s}
+                </button>
+              ))}
+            </div>
+            <div className="suggest">
+              <div className="hint">Or make something (free, on this Mac)</div>
+              {(
+                [
+                  ['A bracket, box or adapter with exact sizes', () => openMake('parts')],
+                  ['Gridfinity bins, signs, organizers', () => openMake('makers')],
+                  ['A photo as a multi-filament painting', () => openMake('photo')],
+                  ['Scan a real object from photos', () => openScan()],
+                ] as [string, () => void][]
+              ).map(([l, go]) => (
+                <button key={l} className="chip" onClick={go}>
+                  {l}
                 </button>
               ))}
             </div>

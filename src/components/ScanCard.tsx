@@ -9,8 +9,9 @@ export function ScanCard() {
   const [photos, setPhotos] = usePanelState<string[]>('Scan.photos', []);
   const [detail, setDetail] = usePanelState<'preview' | 'reduced' | 'medium' | 'full'>('Scan.detail', 'reduced');
   const [running, setRunning] = useState(false);
+  const scanOpen = useStore((s) => s.scanOpen);
   return (
-    <details className="adv" style={{ marginBottom: 14 }}>
+    <details className="adv" style={{ marginBottom: 14 }} open={scanOpen || undefined} onToggle={(e) => !(e.currentTarget as HTMLDetailsElement).open && scanOpen && setState({ scanOpen: false })}>
       <summary>
         <Icon name="phone" size={13} /> Scan a real object from photos <span style={{ color: 'var(--ink-3)', fontWeight: 400 }}>· free, on this Mac</span>
       </summary>

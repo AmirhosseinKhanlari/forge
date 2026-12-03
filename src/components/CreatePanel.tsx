@@ -243,6 +243,12 @@ export function CreatePanel() {
         ? "add"
         : "parts",
   );
+  const createTab = useStore((s) => s.createTab);
+  useEffect(() => {
+    if (!createTab) return;
+    setTab(createTab as Tab);
+    setState({ createTab: null });
+  }, [createTab]);
   const [kind, setKind] = usePanelState<string>(
     "CreatePanel.kind",
     tab === "add" ? "plinth" : "planter",

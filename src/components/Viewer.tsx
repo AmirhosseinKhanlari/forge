@@ -987,7 +987,7 @@ export function Viewer() {
           </div>
         );
       })()}
-      {toolPanel && version && <ToolPanel />}
+      {toolPanel && (version || toolPanel === 'create') && <ToolPanel />}
 
       {/* bottom dock */}
       {version && (
@@ -1049,7 +1049,7 @@ export function Viewer() {
           ))}
           <div className="sep" />
           <button className={`tb-btn ${toolPanel === 'create' ? 'on' : ''}`} title="Create: add a base, name plate, keyring, magnets… or make new parts" onClick={() => setState({ assemblyView: null, toolPanel: toolPanel === 'create' ? null : 'create' })}>
-            <Icon name="plus" size={17} />
+            <Icon name="plus" size={17} /> <span className="tb-label">Create</span>
           </button>
           <button className={`tb-btn ${toolPanel === 'supports' ? 'on' : ''}`} title="Supports: automatic, paint your own, or let the AI find the optimum" onClick={() => setState({ assemblyView: null, toolPanel: toolPanel === 'supports' ? null : 'supports', annotating: false, protecting: false })}>
             <Icon name="supports" size={17} />
