@@ -868,6 +868,41 @@ export class ForgeScene {
     return this.assemblyParts.length > 0;
   }
 
+  // ------------------------------------------------------------ ruler (measure between two picked points)
+
+  private ruler = new THREE.Group();
+  private rulerAdded = false;
+
+  /** Draw the ruler: dots at the picked points and a line between them (always on top). */
+  setMeasure(points: [number, number, number][]) {
+    if (!this.rulerAdded) {
+      this.scene.add(this.ruler);
+      this.rulerAdded = true;
+    }
+    this.ruler.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      if (m.material) (m.material as THREE.Material).dispose();
+    });
+    this.ruler.clear();
+    if (!points.length) return;
+    const size = this.modelRoot.children.length ? new THREE.Box3().setFromObject(this.modelRoot).getSize(new THREE.Vector3()).length() : 100;
+    const r = Math.max(0.4, size * 0.006);
+    const mat = () => new THREE.MeshBasicMaterial({ color: 0xff5a36, depthTest: false, transparent: true });
+    for (const p of points) {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), mat());
+      dot.position.set(...p);
+      dot.renderOrder = 999;
+      this.ruler.add(dot);
+    }
+    if (points.length === 2) {
+      const geo = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(...p)));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xff5a36, depthTest: false, transparent: true }));
+      line.renderOrder = 999;
+      this.ruler.add(line);
+    }
+  }
+
   // ------------------------------------------------------------ pin markers (for images the AI sees)
 
   private pins = new THREE.Group();

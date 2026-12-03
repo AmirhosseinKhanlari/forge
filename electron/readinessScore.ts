@@ -6,10 +6,10 @@ import type { MeshStats, ReadinessCheck, ReadinessReport } from '../shared/types
  * overhang statistics, strength along layers) cost little, and all warnings together never cost more
  * than 30 points. So a model the slicer handles well scores high even when it has a few notes.
  */
-const FAIL: Record<string, number> = { slice: 60, bed: 45, contact: 25, air: 25, mesh: 20, missing: 20, thin: 15, protect: 15, filament: 15 };
+const FAIL: Record<string, number> = { slice: 60, bed: 45, contact: 25, air: 25, mesh: 20, missing: 20, thin: 15, protect: 15, filament: 15, humidity: 10 };
 const WARN: Record<string, number> = {
   contact: 6, mesh: 5, thin: 5, filament: 5, air: 4, bodies: 4, stability: 4, slice: 3, missing: 3,
-  overhang: 3, cooling: 3, stringing: 3, strength: 2,
+  overhang: 3, cooling: 3, stringing: 3, strength: 2, humidity: 3,
 };
 const WARN_CAP = 30;
 

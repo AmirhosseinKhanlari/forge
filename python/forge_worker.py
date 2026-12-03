@@ -71,6 +71,12 @@ from forge import stringing; OPS.update(stringing.OPS)  # noqa: E402,E702
 from forge import supportopt; OPS.update(supportopt.OPS)  # noqa: E402,E702
 from forge import threemf; OPS.update(threemf.OPS)  # noqa: E402,E702
 from forge import fins; OPS.update(fins.OPS)  # noqa: E402,E702
+from forge import calib; OPS.update(calib.OPS)  # noqa: E402,E702
+from forge import parametric; OPS.update(parametric.OPS)  # noqa: E402,E702
+from forge import filamentpaint; OPS.update(filamentpaint.OPS)  # noqa: E402,E702
+from forge import texture; OPS.update(texture.OPS)  # noqa: E402,E702
+from forge import makers; OPS.update(makers.OPS)  # noqa: E402,E702
+from forge import detector; OPS.update(detector.OPS)  # noqa: E402,E702
 
 
 def dispatch(op: str, args: dict):

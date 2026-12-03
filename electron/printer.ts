@@ -4,6 +4,7 @@ import { dialog } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PrinterConnection, PrinterStatus } from '../shared/types.ts';
+import { parseAms } from './inventoryCore.ts';
 import { getKey } from './keys.ts';
 import { emitRaw, getWindow } from './events.ts';
 import { userDataFile } from './paths.ts';
@@ -154,6 +155,7 @@ export function connect(): Promise<PrinterStatus> {
         if (pr.subtask_name || pr.gcode_file) next.file = pr.subtask_name || pr.gcode_file;
         if (Array.isArray(pr.hms)) next.errors = pr.hms.map((h: any) => `HMS ${Number(h.attr).toString(16).toUpperCase()}-${Number(h.code).toString(16).toUpperCase()}`);
         if (pr.print_error) next.errors = [...(next.errors ?? []), `print_error ${pr.print_error}`];
+        if (pr.ams?.ams || pr.vt_tray) next.ams = parseAms(pr, status.ams);
         publish(next);
         done();
       } catch {

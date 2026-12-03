@@ -138,6 +138,20 @@ export function AssemblyPanel() {
             })}>
               Check fit
             </button>
+            <button
+              className="btn sm ghost"
+              disabled={!!busy}
+              title="A small two-piece block with this joint, to print in minutes and check the fit before the big print"
+              onClick={() =>
+                work('Making a test-fit coupon…', async () => {
+                  const r = await api().assembly.testFit(project.id, current.id);
+                  setState({ project: r.project, assemblyView: null });
+                  toast(r.note);
+                })
+              }
+            >
+              Test fit first
+            </button>
             <button className="btn sm ghost" title="Delete this split" onClick={async () => {
               if (!confirm(`Delete "${current.name}"? The model itself is not changed.`)) return;
               await guard(() => api().assembly.remove(project.id, current.id));

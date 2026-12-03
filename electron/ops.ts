@@ -29,6 +29,7 @@ import { getSettings } from './settings.ts';
 import { BAMBU_BIN, BAMBU_RESOURCES } from './paths.ts';
 import { emit, getWindow } from './events.ts';
 import { ensureFins } from './fins.ts';
+import { tuningOverrides } from './calibration.ts';
 
 /** Operations shared by the UI toolbar and the AI agent. Every model change makes a new version. */
 
@@ -208,7 +209,7 @@ export const DEFAULT_SLICE: SliceSettings = {
  * supports, a readiness re-check) keeps the walls, infill and other choices instead of resetting them to
  * the defaults. Per-model data (paint, variable layers, height ranges) is supplied fresh by the caller.
  */
-const PER_MODEL: (keyof SliceSettings)[] = ['variableLayers', 'heightRanges', 'paintFacesPath', 'supportPaintPath', 'filamentSlots', 'finsPath'];
+const PER_MODEL: (keyof SliceSettings)[] = ['variableLayers', 'heightRanges', 'paintFacesPath', 'supportPaintPath', 'filamentSlots', 'finsPath', 'layerChanges', 'layerGcode', 'filamentColors'];
 export function inheritedSlice(p: Project): Partial<SliceSettings> {
   try {
     const last = JSON.parse(fs.readFileSync(path.join(p.dir, 'slices', 'last.json'), 'utf8'));
@@ -233,6 +234,33 @@ export async function slice(projectId: string, settings: Partial<SliceSettings> 
     if (prev && settings[k]) (s as any)[k] = { ...prev, ...settings[k] };
   }
   if (!s.plateType && getSettings().plateType) s.plateType = getSettings().plateType;
+  // a filament calibration print: the test's own settings (per-layer commands, height ranges) and plate
+  const run = p.calibrationRun;
+  let prebuilt: string | undefined;
+  if (run) {
+    s.filament = run.filament;
+    for (const [k, val] of Object.entries(run.settings)) {
+      const cur = (s as any)[k];
+      (s as any)[k] = val && typeof val === 'object' && !Array.isArray(val) && cur && typeof cur === 'object' ? { ...cur, ...val } : val;
+    }
+    if (run.prebuilt3mf && fs.existsSync(run.prebuilt3mf)) prebuilt = run.prebuilt3mf;
+  }
+  // measured filament tuning (flow, pressure advance, temperature, max flow); an explicit override wins
+  const tune = tuningOverrides(printer.id, s, run?.key);
+  if (tune) s.filamentOverrides = { ...tune, ...(s.filamentOverrides ?? {}) };
+  // filament swaps by height planned for this version (photo painting, two-colour signs, shadow boxes)
+  const lc = p.layerColors;
+  if (lc && lc.versionId === v.id && !run && !settings.layerChanges && !settings.paintFacesPath && lc.slots.length) {
+    const n = Math.max(...lc.slots.map((x) => x.slot), ...lc.changes.map((c) => c.slot));
+    s.filamentSlots = Array.from({ length: n }, (_, i) => lc.slots.find((x) => x.slot === i + 1)?.name ?? lc.slots[0].name);
+    s.filamentColors = Array.from({ length: n }, (_, i) => lc.slots.find((x) => x.slot === i + 1)?.color ?? '#FFFFFF');
+    s.layerChanges = lc.changes;
+    delete s.paintFacesPath;
+    if (lc.layerHeight && settings.layerHeight === undefined) s.layerHeight = lc.layerHeight;
+    if (lc.firstLayerHeight) s.overrides = { initial_layer_print_height: String(lc.firstLayerHeight), ...(s.overrides ?? {}) };
+  } else if (s.filamentSlots && p.paint?.slots?.length && !s.filamentColors) {
+    s.filamentColors = s.filamentSlots.map((_, i) => p.paint!.slots.find((x) => x.slot === i + 1)?.color ?? '#FFFFFF');
+  }
   // support fins: made for this version (again, with the same options, after an edit)
   if (s.supports === 'fins') {
     const fp = await ensureFins(projectId, s.layerHeight);
@@ -243,7 +271,7 @@ export async function slice(projectId: string, settings: Partial<SliceSettings> 
   try {
     const res = await call<SliceResult>(
       'slice',
-      { in: file, printerId: printer.id, settings: s, outDir: path.dirname(outDir), bambuStudio: BAMBU_BIN, exportProject: true },
+      { in: prebuilt ?? file, printerId: printer.id, settings: s, outDir: path.dirname(outDir), bambuStudio: BAMBU_BIN, exportProject: true, ...(prebuilt ? { prebuilt3mf: prebuilt } : {}) },
       20 * 60_000,
     );
     // the fins are part of what was sliced: keep them with the result for the toolpath check

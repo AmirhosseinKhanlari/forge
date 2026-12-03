@@ -5,7 +5,7 @@
 //   node scripts/dev/cdp.mjs logs                  print console messages collected for 2 s
 import fs from 'node:fs';
 const [cmd, ...args] = process.argv.slice(2);
-const targets = await (await fetch('http://127.0.0.1:9333/json')).json();
+const targets = await (await fetch(`http://127.0.0.1:${process.env.CDP_PORT ?? 9333}/json`)).json();
 const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0;

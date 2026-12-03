@@ -102,7 +102,7 @@ export interface ModelVersion {
   file: string; // relative to project folder, e.g. models/v3.glb
   createdAt: number;
   parent?: string;
-  source: 'generate' | 'import' | 'edit' | 'agent';
+  source: 'generate' | 'import' | 'edit' | 'agent' | 'parametric' | 'scan';
   stats?: MeshStats;
   provider?: { id: ProviderId; taskId: string; capability: CapabilityId };
 }
@@ -170,6 +170,74 @@ export interface Project {
   supportPlan?: SupportPlan;
   /** Breakaway support fins for one version (support-fins), and the options they were made with. */
   fins?: FinsState;
+  /** Parametric part script per version id (the version was built from it with these values). */
+  parametric?: Record<string, ParametricPart>;
+  /** Filament swaps by height for one version (photo painting, two-colour signs, shadow boxes). */
+  layerColors?: LayerColors;
+  /** This project is a filament calibration print: its slice uses these settings. */
+  calibrationRun?: CalibrationRun;
+}
+
+/** A parameter of a parametric part script (PARAMS in the script). */
+export interface ParamSpec {
+  name: string;
+  label: string;
+  type: 'number' | 'bool' | 'choice' | 'text';
+  default: number | boolean | string;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: string[];
+  help?: string;
+}
+
+export interface ParametricPart {
+  name: string;
+  /** Python script (PARAMS + build(p)); stored next to the version. */
+  code: string;
+  params: Record<string, number | boolean | string>;
+  schema: ParamSpec[];
+  templateId?: string;
+}
+
+export interface PartTemplate {
+  id: string;
+  title: string;
+  description: string;
+  schema: ParamSpec[];
+  code: string;
+}
+
+/** Print the version in several filaments swapped by height: from zFrom up, every layer uses that AMS slot. */
+export interface LayerColors {
+  versionId: string;
+  changes: { zFrom: number; slot: number }[];
+  slots: FilamentSlot[];
+  /** Layer heights the colours were planned for (photo painting needs fine layers). */
+  layerHeight?: number;
+  firstLayerHeight?: number;
+  /** Predicted look of the print (photo painting). */
+  previewPath?: string;
+  source: 'photo' | 'maker' | 'manual';
+}
+
+export type FilamentCalibrationKind = 'flow1' | 'flow2' | 'pa' | 'temp' | 'maxflow';
+
+export interface CalibrationRun {
+  kind: FilamentCalibrationKind;
+  printerId: string;
+  filament: string;
+  /** Slice settings the test needs (per-layer G-code, height ranges, filament overrides). */
+  settings: Partial<SliceSettings>;
+  /** Multi-object plate with per-object settings (flow tests). */
+  prebuilt3mf?: string;
+  table: { label: string; value: number; block?: number; heightMm?: number; speed?: number }[];
+  key: 'flowRatio' | 'pressureAdvance' | 'nozzleTempC' | 'maxVolumetricSpeed';
+  unit: string;
+  description: string;
+  howToRead: string;
+  createdAt: number;
 }
 
 /** Options for support fins (a subset of support-fins' settings, in its units). */
@@ -398,6 +466,11 @@ export interface Calibration {
   minFeatureMm: number; // smallest pin/wall that printed
   clearanceMm: number; // smallest gap that still separated
   maxBridgeMm: number;
+  /** Filament tuning measured with Forge's calibration prints; applied to every slice with this filament. */
+  flowRatio?: number;
+  pressureAdvance?: number;
+  nozzleTempC?: number;
+  maxVolumetricSpeed?: number;
   updatedAt: number;
 }
 
@@ -419,6 +492,38 @@ export interface PrinterStatus {
   file?: string;
   errors?: string[];
   error?: string;
+  /** AMS units and the external spool, read over the LAN (read-only). */
+  ams?: AmsState;
+}
+
+export interface AmsTray {
+  /** 1-based slot across units: unit 0 tray 0 = 1, unit 1 tray 0 = 5; 255 = external spool. */
+  slot: number;
+  type?: string; // PLA, PETG…
+  /** Bambu's product line from the RFID tag, e.g. "PLA Basic". */
+  subBrand?: string;
+  color?: string; // #rrggbb
+  /** Percent left (Bambu RFID spools only; undefined when unknown). */
+  remainPct?: number;
+  /** Full spool weight in grams, from the tag. */
+  weightG?: number;
+  /** RFID spool id (stable across slots). */
+  uuid?: string;
+  infoIdx?: string;
+}
+
+export interface AmsUnit {
+  id: number;
+  /** Relative humidity in percent (AMS 2 Pro / HT and newer firmware); the 1-5 index is not converted. */
+  humidityPct?: number;
+  tempC?: number;
+  trays: AmsTray[];
+}
+
+export interface AmsState {
+  units: AmsUnit[];
+  external?: AmsTray;
+  at: number;
 }
 
 export interface ProjectSummary {
@@ -500,6 +605,14 @@ export interface SliceSettings {
   filamentOverrides?: Record<string, string>;
   /** Raw Bambu MACHINE profile keys (e.g. z_hop_types). */
   machineOverrides?: Record<string, string>;
+  /** Scarf joint seam: the seam ramps in gently instead of a blob at one point. */
+  scarfSeam?: 'off' | 'outer' | 'all';
+  /** #rrggbb per filament slot (shown in Bambu Studio and used for the AMS mapping). */
+  filamentColors?: string[];
+  /** Filament by height: from zFrom up every layer prints in that AMS slot (list every slot in filamentSlots). */
+  layerChanges?: { zFrom: number; slot: number }[];
+  /** G-code run once at the first layer above z (calibration towers: M104 temperature, M900 pressure advance). */
+  layerGcode?: { z: number; gcode: string }[];
 }
 
 /** Stringing risk read from the sliced G-code (travel moves across open air). */
@@ -559,6 +672,8 @@ export interface PaintState {
 
 export type AddonKind = 'plinth' | 'nameplate' | 'keyring' | 'wallmount' | 'magnetBase';
 export type GeneratorKind = 'lithophane' | 'relief' | 'thread' | 'snapfit' | 'hinge' | 'planter' | 'lampshade' | 'keychain' | 'vase';
+export type MakerKind = 'gridfinityBin' | 'gridfinityBaseplate' | 'deskOrganizer' | 'sign' | 'flexiSnake' | 'lightbox' | 'shadowbox';
+export type TexturePattern = 'knurl' | 'hex' | 'voronoi' | 'woven' | 'wood' | 'bricks' | 'stripes' | 'noise' | 'image';
 
 export interface Spool {
   id: string;
@@ -567,6 +682,43 @@ export interface Spool {
   remainingG: number;
   pricePerKg: number;
   amsSlot?: number;
+  /** Bambu RFID spool id: the AMS reports what's left, so Forge doesn't deduct it by itself. */
+  trayUuid?: string;
+  /** Transmission distance in mm (how see-through it is), for photo painting. */
+  td?: number;
+  /** Full spool weight in grams. */
+  spoolG?: number;
+  source?: 'manual' | 'ams';
+  /** When the low-stock alert was last shown (so it isn't repeated every print). */
+  lowAlertAt?: number;
+  updatedAt?: number;
+}
+
+/** Selling prints: the costs behind a price. */
+export interface SellerSettings {
+  machineCost: number; // printer price
+  machineLifeHours: number; // hours it will print before it's worn out
+  maintenancePerHour: number; // nozzles, belts, plates per print hour
+  failurePct: number; // share of prints that fail and are reprinted
+  labourPerHour: number;
+  labourMinutes: number; // removal, cleanup, packing per item
+  packaging: number;
+  marketplace: 'etsy' | 'ebay' | 'shopify' | 'amazon-handmade' | 'direct';
+  shippingCharged: number; // what the buyer pays for shipping (fees apply to it on Etsy and eBay)
+  marginPct: number; // profit on top of all costs
+  offsiteAds: boolean; // Etsy offsite ads (15 % when a sale comes through them)
+}
+
+export interface PriceQuote {
+  currency: string;
+  lines: { label: string; amount: number; note?: string }[];
+  costPerItem: number; // everything except fees
+  suggestedPrice: number;
+  fees: number;
+  profit: number;
+  marginPct: number;
+  breakEvenPrice: number;
+  marketplace: SellerSettings['marketplace'];
 }
 
 export interface CostEstimate3D {
@@ -673,6 +825,14 @@ export interface AppSettings {
   plateType?: string;
   /** Learned Rodin API access level (Basic = Creator plan, Full = Business/Unlimited). */
   rodinApiAccess?: { level: 'basic' | 'full'; at: number };
+  /** Warn when a spool falls below this many grams. */
+  lowStockG?: number;
+  /** Keep spools in step with the AMS (RFID remaining, slots) whenever the printer reports. */
+  amsSync?: boolean;
+  /** Costs for pricing prints to sell. */
+  seller?: SellerSettings;
+  /** Local failure detector (runs on this Mac) in the print monitor. */
+  detector?: { enabled: boolean; intervalSec: number; threshold: number };
 }
 
 export type KeyName = 'meshy' | 'rodin' | 'tripo' | 'openai' | 'bambu';
@@ -694,4 +854,6 @@ export type AgentEvent =
   | { type: 'project-updated'; project: Project }
   | { type: 'busy'; projectId: string; busy: boolean; label?: string }
   | { type: 'agent'; projectId: string; running: boolean }
-  | { type: 'show-3mf'; projectId: string; path: string | null };
+  | { type: 'show-3mf'; projectId: string; path: string | null }
+  | { type: 'settings-updated'; settings: AppSettings }
+  | { type: 'progress'; projectId: string; label: string; fraction: number };

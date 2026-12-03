@@ -3,6 +3,7 @@ import { api, ensureProject, guard, sendMessage, setState, toast, useStore, useP
 import type { CapabilityId, CostEstimate, ProviderId } from '../../shared/types';
 import { Icon } from './Icon';
 import { OptionForm, defaultsFor } from './OptionForm';
+import { ScanCard } from './ScanCard';
 
 const TAGLINES: Record<ProviderId, string> = {
   meshy: 'Print tools, multicolor, split',
@@ -121,6 +122,7 @@ export function GenerateDrawer() {
         </button>
       </div>
       <div className="drawer-body">
+        <ScanCard />
         <div className="provider-tabs">
           {providers.map((p) => (
             <button key={p.id} className={`ptab ${p.id === provider ? 'on' : ''}`} onClick={() => setProvider(p.id)}>

@@ -379,6 +379,58 @@ def _pymeshlab_repair(g: trimesh.Trimesh, steps: list[str]) -> trimesh.Trimesh:
     return trimesh.Trimesh(vertices=cm.vertex_matrix(), faces=cm.face_matrix(), process=True)
 
 
+def _fan_fill_loops(g: trimesh.Trimesh, max_edges: int = 4000) -> int:
+    """Close simple boundary loops (holes of any size up to max_edges edges) with a fan around their centroid.
+
+    trimesh.repair.fill_holes only closes triangles and quads; photo scans and AI meshes often have larger
+    holes. Each open directed edge (a, b) gets the face (b, a, centre), which matches the neighbour's winding.
+    Loops that touch themselves (a boundary vertex used twice) are skipped. Edits g in place; returns loops closed.
+    """
+    f = g.faces
+    directed = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    key = np.sort(directed, axis=1)
+    _, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    open_e = directed[cnt[inv.reshape(-1)] == 1]
+    if not len(open_e):
+        return 0
+    nxt: dict[int, int] = {}
+    bad: set[int] = set()
+    for a, b in open_e.tolist():
+        if a in nxt:
+            bad.add(a)
+        nxt[a] = b
+    seen: set[int] = set()
+    verts = [g.vertices]
+    faces = [f]
+    nv = len(g.vertices)
+    closed = 0
+    for start in list(nxt):
+        if start in seen or start in bad:
+            continue
+        loop = [start]
+        cur = nxt[start]
+        ok = True
+        while cur != start:
+            if cur in seen or cur in bad or cur not in nxt or len(loop) > max_edges:
+                ok = False
+                break
+            loop.append(cur)
+            cur = nxt[cur]
+        seen.update(loop)
+        if not ok or len(loop) < 3:
+            continue
+        c = g.vertices[loop].mean(axis=0)
+        verts.append(c[None])
+        ring = np.array(loop)
+        faces.append(np.column_stack([np.roll(ring, -1), ring, np.full(len(ring), nv)]))
+        nv += 1
+        closed += 1
+    if closed:
+        g.vertices = np.vstack(verts)
+        g.faces = np.vstack(faces)
+    return closed
+
+
 def repair_mesh(g: trimesh.Trimesh, keep_largest: bool = False, use_pymeshlab: bool = True,
                 steps: list[str] | None = None) -> trimesh.Trimesh:
     steps = steps if steps is not None else []
@@ -401,6 +453,10 @@ def repair_mesh(g: trimesh.Trimesh, keep_largest: bool = False, use_pymeshlab: b
     if not g.is_watertight:
         trimesh.repair.fill_holes(g)
         steps.append("trimesh fill holes")
+    if not g.is_watertight:
+        n = _fan_fill_loops(g)
+        if n:
+            steps.append(f"closed {n} hole{'s' if n > 1 else ''} with fan patches")
     if not g.is_watertight and use_pymeshlab and common.have_pymeshlab():
         try:
             g = _pymeshlab_repair(g, steps)

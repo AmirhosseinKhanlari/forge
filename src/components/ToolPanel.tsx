@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, editModel, guard, setState, toast, useStore, usePanelState } from '../lib/state';
 import type { PrintAnalysis, SliceSettings } from '../../shared/types';
+import { CalibrationRunCard, LayerColorsNote, SellCard } from './SliceExtras';
 import { Icon } from './Icon';
 import { ReadinessPanel } from './ReadinessPanel';
 import { AssemblyPanel } from './AssemblyPanel';
@@ -362,6 +363,8 @@ function Slice() {
   return (
     <>
       <Head title="Slice" desc="Runs the real Bambu Studio engine headless. Supports appear in the viewer." />
+      <CalibrationRunCard />
+      <LayerColorsNote />
       <div className="field">
         <label>Printer</label>
         <select
@@ -481,6 +484,15 @@ function Slice() {
             </select>
           </div>
         </div>
+        <div className="field">
+          <label>Scarf seam</label>
+          <select className="select" value={cfg.scarfSeam ?? 'off'} onChange={(e) => set({ scarfSeam: e.target.value as any })}>
+            <option value="off">Off</option>
+            <option value="outer">Outer walls (hides the seam on round parts)</option>
+            <option value="all">All walls</option>
+          </select>
+          <div className="help">Ramps each wall's start and end into each other, so the seam line almost disappears. Best on curved surfaces; adds a little time.</div>
+        </div>
       </details>
       {paintSlots > 1 && <div className="help" style={{ marginBottom: 8 }}>Multicolour: {paintSlots} painted AMS slots will be used.</div>}
       <button className="btn primary lg" style={{ width: '100%' }} disabled={running} onClick={run}>
@@ -511,6 +523,7 @@ function Slice() {
           <button className="btn sm" style={{ marginTop: 8 }} onClick={() => projectId && guard(() => api().slicing.openInBambu(projectId))}>
             <Icon name="open" size={14} /> Open in Bambu Studio
           </button>
+          {projectId && <SellCard projectId={projectId} />}
         </div>
       )}
       {printOpen && projectId && <PrintDialog projectId={projectId} onClose={() => setPrintOpen(false)} />}

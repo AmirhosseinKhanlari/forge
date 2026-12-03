@@ -7,6 +7,9 @@ import { isInsideProjects } from './store.ts';
 import { stopWorker } from './worker.ts';
 import { getSettings } from './settings.ts';
 import { startMonitor, stopMonitor } from './monitor.ts';
+import { startInventory } from './inventory.ts';
+import { startDetector, stopDetector } from './detector.ts';
+import { onStatus as printerOnStatus } from './printer.ts';
 
 app.setName('Forge');
 
@@ -60,6 +63,10 @@ app.whenReady().then(() => {
   createWindow();
   // print monitor: idles until a print is running and monitoring is enabled in Settings
   startMonitor();
+  // filament inventory: deduct finished prints, follow the AMS, warn when a spool runs low
+  startInventory(printerOnStatus);
+  // on-device failure detector: idles unless enabled in Settings and set up (alert only)
+  startDetector();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -73,4 +80,5 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   stopWorker();
   stopMonitor();
+  stopDetector();
 });

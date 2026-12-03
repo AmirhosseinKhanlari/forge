@@ -21,6 +21,7 @@ import * as assembly from './assembly.ts';
 import * as printlog from './printlog.ts';
 import * as calibration from './calibration.ts';
 import * as printer from './printer.ts';
+import * as inventory from './inventory.ts';
 import * as studio from './studio.ts';
 import * as supports from './supports.ts';
 import { emitRaw } from './events.ts';
@@ -28,6 +29,8 @@ import { ensureGcode3mf } from './ops.ts';
 import { list3mf, view3mf } from './threemf.ts';
 import { generateFins, removeFins } from './fins.ts';
 import { BAMBU_BIN, nativeHelper, pythonBin } from './paths.ts';
+import * as features from './features.ts';
+import * as detector from './detector.ts';
 
 const IMAGE_EXT = /\.(png|jpe?g|webp)$/i;
 const MODEL_EXT = /\.(stl|obj|glb|gltf|ply|3mf|off|fbx)$/i;
@@ -393,7 +396,20 @@ export function registerIpc() {
     const last = lastSliceFor(projectId);
     if (!last?.projectPath) throw new Error('Slice the model first; the print uses the last slice.');
     const gcode3mf = await ensureGcode3mf(projectId, last);
-    return printer.sendPrint(gcode3mf, opts);
+    const r = await printer.sendPrint(gcode3mf, opts);
+    if (r.ok) {
+      // remember what this print uses, so its grams come off the spools when it ends
+      const filaments = last.settings.filamentSlots?.length ? last.settings.filamentSlots : [last.settings.filament];
+      const grams: number[] = (last as any).filamentPerSlotG ?? [last.filamentG];
+      const map = opts?.amsMapping as number[] | undefined;
+      const slots = filaments.map((_, i) => {
+        if (!opts?.useAms) return 255;
+        const t = map?.[i];
+        return t === undefined || t < 0 ? undefined : t >= 254 ? 255 : t + 1;
+      });
+      inventory.trackJob({ file: gcode3mf, startedAt: Date.now(), grams, filaments, slots });
+    }
+    return r;
   });
   handle('printer:camera', async (projectId: string) => {
     const { grabFrame } = await import('./camera.ts');
@@ -447,4 +463,80 @@ export function registerIpc() {
         : 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
     ),
   );
+
+  // ---------------------------------------------------------------- making tools
+  handle('parts:templates', () => features.partTemplates());
+  handle('parts:build', (projectId: string, spec) => features.buildPart(projectId, spec));
+  handle('makers:make', (projectId: string, kind, params, image?: string) => features.makeMaker(projectId, kind, params ?? {}, image));
+  handle('texture:apply', (projectId: string, opts) => features.applyTexture(projectId, opts));
+  handle('paint:filaments', () => features.paintFilamentsFromSpools());
+  handle('paint:photo', (projectId: string, opts) => features.filamentPaint(projectId, opts));
+  handle('paint:tdCard', (projectId: string) => features.tdCard(projectId));
+  handle('paint:clearLayers', (projectId: string) => {
+    store.updateProject(projectId, { layerColors: undefined });
+    announce(projectId);
+    return store.getProject(projectId);
+  });
+  handle('scan:pick', async () => {
+    const r = await dialog.showOpenDialog(getWindow()!, {
+      title: 'Choose the photos of the object (or a folder of them)',
+      properties: ['openFile', 'openDirectory', 'multiSelections'],
+      filters: [{ name: 'Photos', extensions: ['jpg', 'jpeg', 'heic', 'png'] }],
+    });
+    if (r.canceled) return [];
+    const out: string[] = [];
+    for (const f of r.filePaths) {
+      if (fs.statSync(f).isDirectory()) for (const x of fs.readdirSync(f)) out.push(path.join(f, x));
+      else out.push(f);
+    }
+    return out.filter((f) => /\.(jpe?g|heic|png)$/i.test(f));
+  });
+  handle('scan:run', (projectId: string, images: string[], detail) => features.scanToModel(projectId, images, detail));
+  handle('scan:cancel', () => features.cancelScan());
+  handle('seller:quote', (projectId: string, opts) => features.priceQuote(projectId, opts ?? {}));
+  handle('seller:listing', async (projectId: string, opts) => {
+    const r = await features.listingPack(projectId, opts ?? {});
+    shell.showItemInFolder(r.files[0]);
+    return r;
+  });
+  handle('assembly:testFit', (projectId: string, assemblyId?: string) => features.testFitCoupon(projectId, assemblyId));
+
+  // filament calibration (flow, pressure advance, temperature, max flow) + AMS
+  handle('calibration:makeFilamentTest', async (kind, filament: string, params) => {
+    const printerId = getSettings().defaultPrinterId;
+    const printer = (await listPrinters()).find((x) => x.id === printerId);
+    const r = await calibration.makeFilamentCalibration(kind, printerId, filament, (printer?.bed ?? [256, 256, 256]) as [number, number, number], params ?? {});
+    announce(r.projectId);
+    return r;
+  });
+  handle('calibration:finishFilamentTest', (projectId: string, pick) => {
+    const run = store.getProject(projectId).calibrationRun;
+    if (!run) throw new Error('This project is not a filament calibration test.');
+    return calibration.finishFilamentCalibration(run, pick);
+  });
+  handle('inventory:syncAms', () => inventory.syncFromAms(printer.getStatus().ams));
+
+  // on-device failure detector (alert only)
+  handle('detector:status', () => detector.detectorState());
+  handle('detector:setup', async () => {
+    const m = detector.DETECTOR_MODEL;
+    const r = await dialog.showMessageBox(getWindow()!, {
+      type: 'question',
+      buttons: ['Download and set up', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+      message: 'Set up the on-device failure detector?',
+      detail:
+        `Forge will:\n• install onnxruntime into its Python (pip)\n• download ${m.file} (${Math.round(m.bytes / 1e6)} MB)\n  from ${m.source}\n  license ${m.license}, checked against its published SHA-256\n\n` +
+        'Frames from the printer camera are scored on this Mac; nothing is uploaded. The detector only alerts you: it never pauses or stops a print.',
+    });
+    if (r.response !== 0) return detector.detectorState();
+    return detector.setupDetector();
+  });
+  handle('detector:try', async () => {
+    const r = await dialog.showOpenDialog(getWindow()!, { properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return detector.scoreImage(r.filePaths[0]);
+  });
+  handle('detector:remove', () => detector.removeDetectorModel((p) => shell.trashItem(p)));
 }

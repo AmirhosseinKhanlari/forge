@@ -19,11 +19,23 @@ Chat with an AI agent beside a live 3D viewer. Forge generates models with your 
 ## What it does
 
 - **Image to printable 3D.** Generate from a photo or a prompt with Meshy, Hyper3D Rodin or Tripo, using your own API key. Every paid call shows a cost card first, and nothing is charged until you approve it.
-- **An AI agent that works on the model with you.** Claude, via your Claude Code login, with any model your account offers. Optionally OpenAI. It inspects, edits, slices and explains, using 50 tools, and it can see the model.
+- **An AI agent that works on the model with you.** Claude, via your Claude Code login, with any model your account offers. Optionally OpenAI. It inspects, edits, slices and explains, using 63 tools, and it can see the model.
 - **Free local editing.** Scale, rotate, lay flat, cut, mirror, repair, hollow, smooth, booleans, and custom Python. Every edit is a new version, and you can delete versions you don't need.
 - **Print readiness you can trust.** A real Bambu Studio slice plus a toolpath analysis, scored by what actually stops a print. Every issue is located on the model and has a fix, and fixes that would damage the model are rejected automatically.
 - **Supports, done properly.** Automatic, painted by hand, or **optimal**: Forge slices every orientation and support strategy and keeps the one with the least support that still prints cleanly.
 - **Assembly Studio.** Split a model into parts that print without supports, with dowels, keyed pegs, magnets or screw holes on every cut.
+- **Make things, not just generate them.**
+  - Parametric parts with sliders, which the AI can also write.
+  - Gridfinity bins and baseplates, organizers, two-colour signs, flexi toys, light boxes and colour shadow boxes.
+  - Surface textures.
+  - HueForge-style photo painting with planned AMS swaps.
+  - Scanning real objects from photos with Apple Object Capture.
+- **Filament that tunes and tracks itself.**
+  - Flow, pressure-advance, temperature and max-flow tests, saved per filament.
+  - AMS sync, with grams deducted after each print and low-stock and drying alerts.
+- **Selling and safety extras.**
+  - The true per-item price, with marketplace fees and listing packs.
+  - An optional on-device failure detector. It only alerts.
 - **Ready for your Bambu printer.** 56 printer and nozzle profiles. Saved `.3mf` projects keep every setting when opened in Bambu Studio, and an optional LAN connection shows live progress.
 
 ## Screenshots

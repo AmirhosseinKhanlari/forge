@@ -52,10 +52,15 @@ The renderer is sandboxed. Everything it can do goes through the typed `ForgeAPI
 | `computer.ts` | computer use, restricted to Bambu Studio (see [Safety](safety-and-privacy.md)) |
 | `printer.ts`, `bambu-protocol.ts`, `camera.ts`, `monitor.ts` | LAN status (MQTT), sending a print (FTPS + MQTT, behind a native confirmation), camera, print monitor |
 | `keys.ts`, `settings.ts` | Keychain-encrypted keys, settings |
+| `features.ts` | parametric parts, maker objects, textures, photo painting and TD card, phone scans (runs `forge-capture`), seller price and listing pack, joint test-fit coupons. Every model result is a new version |
+| `calibration.ts` | printer limits, and filament tuning tests (flow, pressure advance, temperature, max flow) whose results feed every later slice of that filament |
+| `inventory.ts`, `inventoryCore.ts` | AMS sync, deducting grams after prints Forge sent, low-stock alerts, drying advice |
+| `detector.ts` | on-device failure detector: frame → `detectFailure` → smoothed score → alert only. The setup (pip + model download, SHA-256 verified) runs only from the Settings button, after a native dialog |
+| `shared/seller.ts`, `shared/drying.ts` | pure pricing and drying rules, used by both the main process and the UI |
 
 ### The agent
 
-`agent/tools.ts` defines about 50 tools with zod schemas. The same set is used by both backends:
+`agent/tools.ts` defines 63 tools with zod schemas. The same set is used by both backends:
 
 - **Claude** runs through `@anthropic-ai/claude-agent-sdk`, with Forge's tools as an in-process MCP server. It uses the Claude Code login on the Mac, so no API key. Built-in tools are limited to web search and read-only file access inside the projects folder.
 - **OpenAI** runs through chat completions with the user's key.
@@ -75,6 +80,12 @@ A long-lived process speaking JSON lines (`forge_worker.py`), run with `python -
 | `projectfile.py` | marks every setting Forge changed in the `.3mf`, and reads it back to verify |
 | `threemf.py` | reads a Bambu `.3mf` back for the viewer: parts on the plate, filament colours, print stats |
 | `fins.py` | weight, pieces and protected-surface contacts of support fins |
+| `parametric.py`, `partlib.py` | parametric part scripts (`PARAMS` + `build(p)`) with a small CAD API on manifold3d, and the built-in part library |
+| `makers.py` | Gridfinity, organizers, signs, flexi snakes, light boxes, shadow boxes (with AMS swap heights) |
+| `texture.py` | surface displacement textures on all, side or pinned regions, with a thin-wall depth guard |
+| `filamentpaint.py` | photo → filament painting (stacked TD optics in linear RGB, swap heights chosen by coordinate descent) and the TD card |
+| `calib.py` | filament tuning plates: per-object flow ratios, layer-change G-code for PA and temperature, height-range speeds for max flow |
+| `detector.py` | runs the ONNX failure model with onnxruntime (if set up) and post-processes the detections |
 | `supportopt.py`, `assembly.py`, `quality.py`, `stringing.py`, `create.py`, `exporters.py`, `scripting.py` | support masks, splits and joints, strength and adaptive layers, stringing risk, add-ons and templates, export formats, sandboxed agent scripts |
 
 ### Slicing
@@ -85,7 +96,7 @@ Forge doesn't use Bambu's GUI to slice. It:
 2. applies the chosen settings and raw overrides;
 3. calls `BambuStudio --slice 0 --export-3mf`.
 
-For variable layer heights, height ranges, painted supports or AMS colours, it builds an input 3MF with that data. The output is G-code (for analysis and printing) plus a sliced `.3mf` project that opens in Bambu Studio with every setting intact.
+For variable layer heights, height ranges, painted supports or AMS colours, it builds an input 3MF with that data. Filament swaps by height are height-range modifiers with an `extruder` (each is an AMS change), and per-layer commands (PA and temperature towers) are conditional macros appended to the machine's `layer_change_gcode`. Calibration plates come as a prebuilt multi-object 3MF with per-object settings. The output is G-code (for analysis and printing) plus a sliced `.3mf` project that opens in Bambu Studio with every setting intact.
 
 ## Native helpers: `native/`
 
@@ -93,6 +104,7 @@ For variable layer heights, height ranges, painted supports or AMS colours, it b
 |---|---|
 | `forge-cu` (Swift) | lists windows, clicks, types allowed keys, scrolls, reports the frontmost app, and runs OCR with Apple Vision, so computer use can refuse to press Print, Send or Start |
 | `forge-cutout` (Swift) | on-device background removal with Vision |
+| `forge-capture` (Swift) | Apple Object Capture photogrammetry: photos → OBJ, with JSON-lines progress |
 
 ## Tests: `tests/`
 

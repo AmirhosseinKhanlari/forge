@@ -69,7 +69,7 @@ export interface State {
   showBed: boolean;
   annotating: boolean;
   toolPanel: ToolPanel;
-  settingsOpen: false | 'keys' | 'ai' | 'printer' | 'filament' | 'general';
+  settingsOpen: false | 'keys' | 'ai' | 'printer' | 'filament' | 'selling' | 'general';
   generateOpen: boolean;
   sidebarCollapsed: boolean;
   pendingPins: string[]; // comment ids queued for the next message
@@ -334,6 +334,15 @@ function onEvent(ev: AgentEvent) {
   }
   if (ev.type === 'show-3mf') {
     refresh3mf(ev.projectId, false).then(() => show3mf(ev.projectId, ev.path));
+    return;
+  }
+  if (ev.type === 'settings-updated') {
+    setState({ settings: ev.settings });
+    return;
+  }
+  if (ev.type === 'progress') {
+    const pct = Math.round(Math.max(0, Math.min(1, ev.fraction)) * 100);
+    setState({ busy: { ...s.busy, [ev.projectId]: `${ev.label} ${pct}%` } });
     return;
   }
   if (ev.projectId !== s.projectId) return;

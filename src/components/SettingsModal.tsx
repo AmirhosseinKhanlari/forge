@@ -3,6 +3,7 @@ import { api, guard, setState, toast, useStore } from '../lib/state';
 import type { Calibration, KeyName } from '../../shared/types';
 import type { SystemStatus } from '../../shared/api';
 import { Icon } from './Icon';
+import { AmsSection, DetectorSection, FilamentTuningSection, SellingTab } from './SettingsExtras';
 
 const KEY_INFO: { name: KeyName; label: string; url: string; hint: string }[] = [
   { name: 'meshy', label: 'Meshy', url: 'https://www.meshy.ai/settings/api', hint: 'msy_…' },
@@ -406,6 +407,7 @@ function MonitorSection() {
           Last check {new Date(last.at).toLocaleTimeString()}: <b>{last.verdict}</b> · {last.detail}
         </div>
       )}
+      <DetectorSection />
     </>
   );
 }
@@ -453,6 +455,16 @@ function FilamentTab() {
           <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>g</span>
           <input className="input" style={{ flex: 1 }} type="number" step={0.5} title="price per kg" value={sp.pricePerKg} onChange={(e) => setSpool(sp.id, { pricePerKg: Number(e.target.value) })} />
           <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>/kg</span>
+          <input
+            className="input"
+            style={{ width: 54 }}
+            type="number"
+            step={0.1}
+            title="TD (transmission distance, mm) for photo painting: print a TD card to measure it"
+            placeholder="TD"
+            value={sp.td ?? ''}
+            onChange={(e) => setSpool(sp.id, { td: e.target.value ? Number(e.target.value) : undefined })}
+          />
           <select className="select" style={{ width: 70 }} title="AMS slot" value={sp.amsSlot ?? ''} onChange={(e) => setSpool(sp.id, { amsSlot: e.target.value ? Number(e.target.value) : undefined })}>
             <option value="">—</option>
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
@@ -473,6 +485,8 @@ function FilamentTab() {
       >
         <Icon name="plus" size={12} /> Add spool
       </button>
+      <AmsSection />
+      <FilamentTuningSection printerId={settings.defaultPrinterId} />
     </>
   );
 }
@@ -568,6 +582,7 @@ export function SettingsModal() {
     ['ai', 'AI reasoning', 'bot'],
     ['printer', 'Printer', 'printer'],
     ['filament', 'Filament & costs', 'layers'],
+    ['selling', 'Selling', 'share'],
     ['general', 'General', 'settings'],
   ];
   return (
@@ -590,6 +605,7 @@ export function SettingsModal() {
           {tab === 'ai' && <AI />}
           {tab === 'printer' && <PrinterTab />}
           {tab === 'filament' && <FilamentTab />}
+          {tab === 'selling' && <SellingTab />}
           {tab === 'general' && <General />}
         </div>
       </div>

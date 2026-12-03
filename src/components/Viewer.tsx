@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ForgeScene } from '../lib/scene';
-import { api, getState, guard, refreshProjects, refreshSlice, setActiveVersion, setState, show3mf, showModel, toast, useStore, type ViewMode } from '../lib/state';
+import { api, editModel, getState, guard, refreshProjects, refreshSlice, setActiveVersion, setState, show3mf, showModel, toast, useStore, type ViewMode } from '../lib/state';
 import { ago } from '../lib/time';
 import type { Assembly, Comment, ThreeMfFile, ThreeMfView } from '../../shared/types';
 import { Icon } from './Icon';
@@ -167,6 +167,16 @@ export function Viewer() {
   const dark = useDark();
   const [pinScreen, setPinScreen] = useState<Record<string, { x: number; y: number; visible: boolean; occluded: boolean }>>({});
   const [draft, setDraft] = useState<{ point: [number, number, number]; normal: [number, number, number]; x: number; y: number } | null>(null);
+  const [measuring, setMeasuring] = useState(false);
+  const [measurePts, setMeasurePts] = useState<[number, number, number][]>([]);
+  const [realLen, setRealLen] = useState('');
+  useEffect(() => {
+    sceneRef.current?.setMeasure(measuring ? measurePts : []);
+  }, [measuring, measurePts]);
+  const measureKey = useStore((s) => s.project?.activeVersion);
+  useEffect(() => {
+    setMeasurePts([]);
+  }, [measureKey]);
   const [openPin, setOpenPin] = useState<string | null>(null);
   const [menu, setMenu] = useState<null | 'recent' | 'more' | 'export' | '3mf'>(null);
   const files3mf = useStore((s) => (s.projectId ? s.files3mf[s.projectId] : undefined)) ?? [];
@@ -427,7 +437,7 @@ export function Viewer() {
   }, [project?.id, version?.id, target3mf, plate3mf, fileMtime]);
 
   // tools work on a model version: using one while a 3MF is shown goes back to the model
-  const needsModel = annotating || protecting || isPainting || !!assemblyView || viewMode === 'thickness' || viewMode === 'layers' || viewMode === 'diff';
+  const needsModel = annotating || protecting || measuring || isPainting || !!assemblyView || viewMode === 'thickness' || viewMode === 'layers' || viewMode === 'diff';
   useEffect(() => {
     if (needsModel && project && getState().viewSource[project.id]?.kind === '3mf') showModel(project.id);
   }, [needsModel]);
@@ -482,9 +492,14 @@ export function Viewer() {
   }, [comments.map((c) => c.id + c.resolved).join(), draft]);
 
   const onClick = async (e: React.MouseEvent) => {
-    if ((!annotating && !protecting) || !version || !project) return;
+    if ((!annotating && !protecting && !measuring) || !version || !project) return;
     const hit = sceneRef.current?.pick(e.clientX, e.clientY);
     if (!hit) return;
+    if (measuring) {
+      const pt: [number, number, number] = [hit.point.x, hit.point.y, hit.point.z];
+      setMeasurePts((l) => (l.length >= 2 ? [pt] : [...l, pt]));
+      return;
+    }
     if (protecting) {
       const label = `Protected area ${protect.length + 1}`;
       const region = {
@@ -565,7 +580,7 @@ export function Viewer() {
   const fmt = (n?: number) => (n === undefined ? '–' : n.toLocaleString());
 
   return (
-    <main className={`viewer ${annotating || protecting || isPainting ? 'annotating' : ''}`}>
+    <main className={`viewer ${annotating || protecting || measuring || isPainting ? 'annotating' : ''}`}>
       <div
         ref={host}
         style={{ position: 'absolute', inset: 0 }}
@@ -939,11 +954,55 @@ export function Viewer() {
         </div>
       )}
 
+      {measuring && measurePts.length === 2 && project && (() => {
+        const [a, b] = measurePts;
+        const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const len = Math.hypot(d[0], d[1], d[2]);
+        return (
+          <div className="float glass" style={{ left: '50%', transform: 'translateX(-50%)', bottom: 76, padding: '10px 12px', minWidth: 300, zIndex: 6 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <b style={{ fontSize: 15 }}>{len.toFixed(2)} mm</b>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
+                X {Math.abs(d[0]).toFixed(1)} · Y {Math.abs(d[1]).toFixed(1)} · Z {Math.abs(d[2]).toFixed(1)}
+              </span>
+            </div>
+            <div className="row" style={{ flexWrap: 'nowrap', marginTop: 8, gap: 6 }}>
+              <span style={{ fontSize: 12 }}>This is really</span>
+              <input className="input" style={{ width: 80 }} type="number" step={0.1} placeholder={len.toFixed(1)} value={realLen} onChange={(e) => setRealLen(e.target.value)} />
+              <span style={{ fontSize: 12 }}>mm</span>
+              <button
+                className="btn sm primary"
+                disabled={!(Number(realLen) > 0) || len < 1e-6}
+                onClick={async () => {
+                  const f = Number(realLen) / len;
+                  await editModel('transform', { ops: [{ type: 'scale', factor: f }] }, `Scaled ×${f.toFixed(3)} (measured ${len.toFixed(1)} → ${Number(realLen)} mm)`);
+                  setMeasurePts([]);
+                  setRealLen('');
+                }}
+              >
+                Scale model
+              </button>
+            </div>
+            <div className="help" style={{ marginTop: 4 }}>Scales the whole model evenly so this distance matches, e.g. after a photo scan.</div>
+          </div>
+        );
+      })()}
       {toolPanel && version && <ToolPanel />}
 
       {/* bottom dock */}
       {version && (
         <div className="float glass dock">
+          <button
+            className={`tb-btn ${measuring ? 'on' : ''}`}
+            title="Measure: click two points on the model (and scale it so that distance is a real length)"
+            onClick={() => {
+              setMeasuring(!measuring);
+              setMeasurePts([]);
+              setState({ annotating: false, protecting: false });
+            }}
+          >
+            <Icon name="scale" size={17} /> {measuring ? (measurePts.length === 1 ? 'Click the second point' : measurePts.length ? null : 'Click two points') : null}
+          </button>
           <button className={`tb-btn ${annotating ? 'on' : ''}`} title="Pin a comment on the model" onClick={() => setState({ annotating: !annotating, protecting: false })}>
             <Icon name="comment" size={17} /> {annotating ? 'Click the model' : null}
           </button>

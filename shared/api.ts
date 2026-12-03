@@ -39,6 +39,15 @@ import type {
   ProviderId,
   SliceResult,
   SliceSettings,
+  CalibrationRun,
+  FilamentCalibrationKind,
+  MakerKind,
+  ModelVersion,
+  ParametricPart,
+  PartTemplate,
+  PriceQuote,
+  Spool,
+  TexturePattern,
 } from './types';
 
 export interface ProviderInfo {
@@ -52,6 +61,52 @@ export interface ClaudeModelOption {
   value: string;
   displayName: string;
   description: string;
+}
+
+export interface DetectorSetup {
+  stage: string;
+  fraction: number;
+  error?: string;
+  done?: boolean;
+}
+
+export interface DetectorState {
+  runtime: boolean;
+  model: boolean;
+  ready: boolean;
+  enabled: boolean;
+  printing: boolean;
+  intervalSec: number;
+  threshold: number;
+  lastAt?: number;
+  lastScore?: number;
+  smoothed?: number;
+  level?: 'ok' | 'warning' | 'failure';
+  error?: string;
+  setup?: DetectorSetup;
+  model_info: { name: string; file: string; url: string; source: string; bytes: number; sha256: string; license: string };
+}
+
+export interface PaintFilament {
+  slot: number;
+  color: string;
+  name: string;
+  td?: number;
+  tdGuessed?: boolean;
+}
+
+export interface TextureOptions {
+  pattern: TexturePattern;
+  depthMm?: number;
+  scaleMm?: number;
+  angleDeg?: number;
+  invert?: boolean;
+  region?: 'all' | 'sides' | 'pins';
+  commentIds?: string[];
+  radiusMm?: number;
+  skipBottom?: boolean;
+  skipTop?: boolean;
+  image?: string;
 }
 
 export interface SystemStatus {
@@ -162,6 +217,8 @@ export interface ForgeAPI {
     clearance(projectId: string, id: string): Promise<{ pairs: { a: string; b: string; minGapMm: number; intersecting: boolean }[]; ok: boolean }>;
     plates(projectId: string, id: string): Promise<{ projectPath: string; timeText: string; filamentG: number; plates: number; warnings?: string[] }>;
     openPlates(projectId: string, id: string): Promise<void>;
+    /** A small two-piece block with the same joint, to check the fit before the big print. */
+    testFit(projectId: string, assemblyId?: string): Promise<{ project: Project; versions: ModelVersion[]; note: string }>;
   };
   prints: {
     add(projectId: string, e: { outcome: PrintLogEntry['outcome']; problems: string[]; notes?: string; photoPaths?: string[] }): Promise<PrintLogEntry>;
@@ -172,6 +229,53 @@ export interface ForgeAPI {
     list(): Promise<Calibration[]>;
     save(c: Omit<Calibration, 'updatedAt'>): Promise<Calibration>;
     makeTest(kind: 'overhang' | 'tolerance' | 'minFeature' | 'bridge'): Promise<{ projectId: string; description: string; howToRead: string }>;
+    /** Flow (two passes), pressure advance, temperature or max volumetric speed test for one filament, as its own project. */
+    makeFilamentTest(kind: FilamentCalibrationKind, filament: string, params?: Record<string, number>): Promise<{ projectId: string; run: CalibrationRun }>;
+    /** Save the result read off the printed test: a block number, a height in mm, or the value itself. */
+    finishFilamentTest(projectId: string, pick: { block?: number; heightMm?: number; value?: number }): Promise<{ saved: Calibration; value: number; text: string }>;
+  };
+  parts: {
+    templates(): Promise<PartTemplate[]>;
+    /** Build a template or script as a new version; basedOn rebuilds that version's part with changed values. */
+    build(
+      projectId: string,
+      spec: { templateId?: string; code?: string; params?: Record<string, unknown>; name?: string; basedOn?: string },
+    ): Promise<{ project: Project; version: ModelVersion; part: ParametricPart; warnings: string[] }>;
+  };
+  makers: {
+    make(projectId: string, kind: MakerKind, params?: Record<string, unknown>, image?: string): Promise<{ project: Project; versions: ModelVersion[]; notes: string[]; warnings: string[] }>;
+  };
+  texture: {
+    apply(projectId: string, opts: TextureOptions): Promise<{ project: Project; version: ModelVersion; result: any }>;
+  };
+  paint: {
+    /** AMS spools as photo-painting filaments (measured TD, or a guess from colour). */
+    filaments(): Promise<PaintFilament[]>;
+    photo(
+      projectId: string,
+      opts: { image: string; widthMm?: number; filaments?: PaintFilament[]; layerMm?: number; border?: number; order?: 'auto' | 'given' },
+    ): Promise<{ project: Project; version: ModelVersion; result: any }>;
+    tdCard(projectId: string): Promise<{ project: Project; version: ModelVersion; howToRead: string }>;
+    clearLayers(projectId: string): Promise<Project>;
+  };
+  scan: {
+    pick(): Promise<string[]>;
+    run(projectId: string, images: string[], detail?: 'preview' | 'reduced' | 'medium' | 'full'): Promise<{ project: Project; version: ModelVersion; warnings: string[]; seconds: number }>;
+    cancel(): Promise<void>;
+  };
+  seller: {
+    quote(projectId: string, opts?: { items?: number }): Promise<{ quote: PriceQuote; basis: string }>;
+    listing(projectId: string, opts?: { title?: string; description?: string; items?: number }): Promise<{ dir: string; files: string[] }>;
+  };
+  inventory: {
+    syncAms(): Promise<{ added: number; updated: number; spools: Spool[] }>;
+  };
+  detector: {
+    status(): Promise<DetectorState>;
+    /** Shows a native dialog with what will be downloaded; sets up only if the user agrees. */
+    setup(): Promise<DetectorState>;
+    tryImage(): Promise<{ score: number; detections: { confidence: number; box: number[] }[]; size: number[] } | null>;
+    remove(): Promise<DetectorState>;
   };
   supports: {
     optimize(projectId: string, opts?: { allowReorient?: boolean; thorough?: boolean }): Promise<SupportPlan>;
@@ -222,6 +326,7 @@ export interface ForgeAPI {
   onEvent(cb: (ev: AgentEvent) => void): () => void;
   onPrinterStatus(cb: (s: PrinterStatus) => void): () => void;
   onMonitor(cb: (e: MonitorEvent) => void): () => void;
+  onDetector(cb: (e: { kind: 'state'; state: DetectorState } | { kind: 'setup'; setup: DetectorSetup }) => void): () => void;
   onPhoneUpload(cb: (e: { projectId: string; path: string }) => void): () => void;
   onSnapshotRequest(
     cb: (req: {

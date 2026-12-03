@@ -217,6 +217,8 @@ def pick_filament(res: str, machine: dict, filament: str) -> str:
 # Forge setting value -> Bambu process enum string (verified against the BambuStudio 2.9 binary's enum tables)
 SEAM_MAP = {"back": "back", "aligned": "aligned", "nearest": "nearest", "random": "random"}
 IRONING_MAP = {"none": "no ironing", "top": "top", "topmost": "topmost", "all": "solid"}
+# scarf joint seams (Bambu Studio 2.x): the seam is a gentle slope instead of a blob at one point
+SCARF_MAP = {"off": "none", "outer": "external", "all": "all"}
 FUZZY_MAP = {"none": "none", "external": "external", "all": "all"}
 
 
@@ -248,7 +250,7 @@ def apply_settings(proc: dict, s: dict) -> dict:
     if s.get("infillPattern"):
         proc["sparse_infill_pattern"] = str(s["infillPattern"])
     for key, bambu_key, table in (("seam", "seam_position", SEAM_MAP), ("ironing", "ironing_type", IRONING_MAP),
-                                  ("fuzzySkin", "fuzzy_skin", FUZZY_MAP)):
+                                  ("fuzzySkin", "fuzzy_skin", FUZZY_MAP), ("scarfSeam", "seam_slope_type", SCARF_MAP)):
         v = s.get(key)
         if v is None:
             continue
@@ -692,6 +694,67 @@ def _height_ranges(ranges, height: float, base_layer: str) -> list:
     return out
 
 
+def _layer_change_ranges(changes, height: float, base_layer: str, n_slots: int) -> list:
+    """settings.layerChanges [{zFrom, slot}] -> height ranges that print each band with that AMS slot.
+
+    Bambu Studio swaps the filament when a height-range modifier sets another extruder: every layer from
+    zFrom up to the next change prints in that slot (HueForge-style colour by height, two-colour signs).
+    """
+    if not isinstance(changes, list) or not changes:
+        raise ForgeError("settings.layerChanges must be a non-empty list of {zFrom, slot}")
+    pts = []
+    for i, c in enumerate(changes):
+        try:
+            z, slot = float(c["zFrom"]), int(c["slot"])
+        except (TypeError, ValueError, KeyError):
+            raise ForgeError(f"settings.layerChanges[{i}] needs numeric zFrom and an integer slot")
+        if not 1 <= slot <= n_slots:
+            raise ForgeError(f"settings.layerChanges[{i}] uses slot {slot} but {n_slots} filament(s) are loaded; "
+                             "list every slot in settings.filamentSlots")
+        pts.append((max(0.0, z), slot))
+    pts.sort()
+    out = []
+    for i, (z0, slot) in enumerate(pts):
+        z1 = pts[i + 1][0] if i + 1 < len(pts) else height
+        z1 = min(z1, height)
+        if z1 - z0 < 1e-3 or slot == 1 and z0 < 1e-6:
+            continue  # the object prints in slot 1 unless a range says otherwise
+        out.append((z0, z1, {"layer_height": base_layer, "extruder": str(slot)}))
+    return out
+
+
+def _merge_ranges(a: list, b: list) -> list:
+    out = sorted(a + b, key=lambda t: t[0])
+    for (z0, z1, _), (n0, _n1, _o) in zip(out, out[1:]):
+        if n0 < z1 - 1e-6:
+            raise ForgeError("settings.heightRanges overlap the filament changes (layerChanges); "
+                             "put the overrides into ranges that do not overlap them")
+    return out
+
+
+def _layer_gcode(items, layer: float) -> str:
+    """settings.layerGcode [{z, gcode}] -> layer-change macro lines, each run once at the first layer above z.
+
+    Used by calibration towers (temperature, pressure advance) and anything else that needs a command at a
+    height. The G-code text is restricted to plain commands (no macro braces) so it cannot alter the template.
+    """
+    if not isinstance(items, list):
+        raise ForgeError("settings.layerGcode must be a list of {z, gcode}")
+    lines = []
+    for i, it in enumerate(items):
+        try:
+            z = float(it["z"])
+            code = str(it["gcode"])
+        except (TypeError, ValueError, KeyError):
+            raise ForgeError(f"settings.layerGcode[{i}] needs a numeric z and a gcode string")
+        if not code.strip() or any(ch in code for ch in "{}[]") or len(code) > 400:
+            raise ForgeError(f"settings.layerGcode[{i}].gcode must be plain G-code without braces or brackets")
+        code = "\n".join(l.strip() for l in code.strip().splitlines() if l.strip())
+        lo, hi = z - 1e-3, z + max(layer, 0.05) - 1e-3
+        lines.append(f"{{if layer_z > {lo:.4f} and layer_z <= {hi:.4f}}}\n{code}\n{{endif}}")
+    return "\n".join(lines)
+
+
 def _load_paint(path, n_faces: int, key: str = "paintFacesPath") -> np.ndarray:
     if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
         raise ForgeError(f"settings.{key} must be an absolute path to an existing file, got {path!r}")
@@ -829,11 +892,18 @@ def slice_model(args: dict) -> dict:
     for fd in fils:
         apply_profile_overrides(fd, settings.get("filamentOverrides"), "filamentOverrides")
     apply_profile_overrides(machine, settings.get("machineOverrides"), "machineOverrides")
+    if settings.get("layerGcode"):
+        extra = _layer_gcode(settings["layerGcode"], float(proc.get("layer_height", layer) or layer))
+        lcg = machine.get("layer_change_gcode") or ""
+        lcg = lcg[0] if isinstance(lcg, list) and lcg else lcg
+        machine["layer_change_gcode"] = f"{lcg}\n; Forge layer commands\n{extra}\n"
     multi = len(fils) > 1
+    cols = settings.get("filamentColors") if isinstance(settings.get("filamentColors"), list) else []
     for i, fd in enumerate(fils):
-        if multi or settings.get("paintFacesPath"):
+        c = cols[i] if i < len(cols) and isinstance(cols[i], str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", cols[i]) else None
+        if multi or settings.get("paintFacesPath") or c:
             # one colour per loaded filament; a missing colour list crashes the CLI on painted models
-            fd["filament_colour"] = [SLOT_COLOURS[i % len(SLOT_COLOURS)]]
+            fd["filament_colour"] = [c.upper() if c else SLOT_COLOURS[i % len(SLOT_COLOURS)]]
     for prof in (machine, proc, *fils):
         prof.pop("inherits", None)
         prof["from"] = "system"
@@ -848,12 +918,21 @@ def slice_model(args: dict) -> dict:
     bed_h = float(_first(machine.get("printable_height"), 250))
     warnings: list[str] = []
     use_3mf = bool(settings.get("variableLayers") or settings.get("heightRanges") or settings.get("paintFacesPath")
-                   or settings.get("supportPaintPath"))
+                   or settings.get("supportPaintPath") or settings.get("layerChanges"))
+    prebuilt = args.get("prebuilt3mf")
+    if prebuilt is not None:
+        # a 3MF Forge already laid out on the bed (calibration plates with per-object settings)
+        if not isinstance(prebuilt, str) or not os.path.isfile(prebuilt):
+            raise ForgeError("prebuilt3mf must be an existing .3mf file")
+        use_3mf = False
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(src))[0]) or "model"
     if settings.get("supports") == "painted" and not settings.get("supportPaintPath"):
         warnings.append("supports are 'painted' but no settings.supportPaintPath was given: no supports")
     fins = _fins_mesh(settings)
-    if use_3mf:
+    if prebuilt is not None:
+        g = None
+        b = np.zeros((2, 3))
+    elif use_3mf:
         verts, faces, kept, n_raw = _input_mesh(src)
         n_model = len(faces)
         if fins is not None:
@@ -866,11 +945,14 @@ def slice_model(args: dict) -> dict:
             g = trimesh.util.concatenate([g, fins])
         b = g.bounds
     ext = b[1] - b[0]
-    if ext[0] > x1 - x0 or ext[1] > y1 - y0 or ext[2] > bed_h:
+    if prebuilt is None and (ext[0] > x1 - x0 or ext[1] > y1 - y0 or ext[2] > bed_h):
         raise ForgeError(f"model ({ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm) does not fit the "
                          f"{x1 - x0:.0f} x {y1 - y0:.0f} x {bed_h:.0f} mm build volume of {printer_id}")
     offset = np.array([(x0 + x1) / 2 - (b[0, 0] + b[1, 0]) / 2, (y0 + y1) / 2 - (b[0, 1] + b[1, 1]) / 2, -b[0, 2]])
-    if use_3mf:
+    if prebuilt is not None:
+        offset = np.zeros(3)
+        model_in = prebuilt
+    elif use_3mf:
         # object coordinates: XY-centred, bottom at z = 0; the build item moves it to the bed centre
         centre = np.array([(b[0, 0] + b[1, 0]) / 2, (b[0, 1] + b[1, 1]) / 2, b[0, 2]])
         local = (verts - centre).astype(np.float32)
@@ -884,6 +966,9 @@ def slice_model(args: dict) -> dict:
         ranges = None
         if settings.get("heightRanges"):
             ranges = _height_ranges(settings["heightRanges"], height, str(proc.get("layer_height", layer)))
+        if settings.get("layerChanges"):
+            lc = _layer_change_ranges(settings["layerChanges"], height, str(proc.get("layer_height", layer)), len(fils))
+            ranges = _merge_ranges(ranges or [], lc) or None
         paint = None
         if settings.get("paintFacesPath"):
             paint = _with_fins(_load_paint(settings["paintFacesPath"], n_raw)[kept], len(faces) - n_model)
@@ -919,6 +1004,8 @@ def slice_model(args: dict) -> dict:
     # --export-3mf name onto that folder, so it must be a bare file name (an absolute path fails).
     want_project = bool(args.get("exportProject", True))
     proj = os.path.abspath(os.path.join(od, f"{stem}.3mf"))
+    if prebuilt is not None and proj == os.path.abspath(prebuilt):
+        proj = os.path.abspath(os.path.join(od, f"{stem}-sliced.3mf"))  # never delete the input
     if want_project and os.path.exists(proj):
         try:
             os.remove(proj)
@@ -1009,8 +1096,8 @@ def slice_model(args: dict) -> dict:
         out_settings["brim"] = settings["brim"]
     if settings.get("overrides"):
         out_settings["overrides"] = {k: v for k, v in settings["overrides"].items() if v is not None}
-    for k in ("seam", "ironing", "fuzzySkin", "variableLayers", "heightRanges", "filamentSlots", "paintFacesPath",
-              "supportPaintPath", "filamentOverrides", "machineOverrides"):
+    for k in ("seam", "ironing", "fuzzySkin", "scarfSeam", "variableLayers", "heightRanges", "layerChanges", "layerGcode",
+              "filamentSlots", "filamentColors", "paintFacesPath", "supportPaintPath", "filamentOverrides", "machineOverrides"):
         if settings.get(k) is not None:
             out_settings[k] = settings[k]
     # grams per loaded slot: result.json names filaments by 1-based id; the G-code header lists used ones only

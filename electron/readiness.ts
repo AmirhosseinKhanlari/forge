@@ -15,6 +15,8 @@ import type {
 } from '../shared/types.ts';
 import { call } from './worker.ts';
 import { getProject, projectPath, uid, updateProject } from './store.ts';
+import { humidityAdvice } from './inventory.ts';
+import { getStatus as getPrinterStatus } from './printer.ts';
 import { describeSliceFixes } from '../shared/sliceFixes.ts';
 import { activeProtect, analyze, currentFile, DEFAULT_SLICE, lastSliceFor, meshEdit, printerFor, slice } from './ops.ts';
 import { getCalibration } from './calibration.ts';
@@ -68,6 +70,8 @@ export async function analyzeSlice(projectId: string, res: SliceResult): Promise
 export async function sliceAndAnalyze(projectId: string, settings: Partial<SliceSettings> = {}): Promise<SliceResult> {
   const res = await slice(projectId, withCalibration(projectId, { ...paintSettings(projectId), ...supportPaintSettings(projectId, settings), ...settings }));
   if (res.ok) res.cost = costOf(res);
+  // a calibration plate is Bambu's own test geometry laid out by Forge: nothing to check against the model
+  if (getProject(projectId).calibrationRun) return res;
   emit({ type: 'busy', projectId, busy: true, label: 'Checking the toolpaths…' });
   try {
     res.report = await analyzeSlice(projectId, res);
@@ -317,6 +321,9 @@ export async function readiness(projectId: string, opts: ReadinessOptions = {}):
               `Needs ${sliced.filamentG.toFixed(0)} g of ${sliced.settings.filament}; you have ${stock.toFixed(0)} g.`,
             ),
           );
+        // damp filament: the AMS humidity (percent, when the AMS reports it) against what each material tolerates
+        const wet = humidityAdvice(getPrinterStatus().ams, sliced.settings.filamentSlots ?? [sliced.settings.filament]);
+        if (wet) checks.push(check('humidity', 'Filament is dry', wet.level, wet.text));
         const r = sliced.report;
         if (r) {
           const missRed = r.missing.filter((i) => i.severity === 'red');

@@ -32,6 +32,9 @@ import { getSettings } from '../settings.ts';
 import { emit } from '../events.ts';
 import { list3mf, view3mf } from '../threemf.ts';
 import { generateFins, removeFins } from '../fins.ts';
+import * as feat from '../features.ts';
+import * as inventory from '../inventory.ts';
+import { scoreImage, detectorState } from '../detector.ts';
 import type { Turn } from './session.ts';
 
 /**
@@ -959,6 +962,225 @@ Units mm, Z up, bed at z=0.`,
           (f.file ? 'Next: slice_model with supports="fins" and read the toolpath report.' : ''),
         images: shots,
       };
+    },
+  },
+  {
+    name: 'parametric_part',
+    description: `Exact, dimension-driven parts (text-to-CAD): brackets, boxes, spacers, adapters, mounts, anything that must fit something. Free and local.
+action "templates": the built-in library (id, title, PARAMS).
+action "build": build template_id with params, OR your own script in code. Each build is a new version whose sliders the user can drag in the Make panel.
+action "update": change values of an existing parametric version (version_id + params) and rebuild.
+Script = Python with PARAMS = {"name": {"default", "min", "max", "step"?, "unit"?, "label"?, "options"? (choice), bool default (toggle)}} and def build(p) returning a manifold3d solid (mm, Z up; Forge puts it on the bed).
+Helpers in cad: box(x,y,z,center="xy"|True|False), cylinder(h, r|d, r2|d2, center, segments), sphere(r), rounded_box(x,y,z,r), chamfer_box(x,y,z,c), extrude(cs,h,twist,scale), revolve(cs,deg), hull(*), union(*), difference(a,*cut), intersection(*); 2D: circle(r), rect(x,y), rounded_rect(x,y,r), polygon(pts), text(s,size); fasteners: screw_hole(size "M2".."M6", depth, head none|counterbore|countersink|nut|insert) — top at z=0 pointing down, so translate it to the surface; layout: spread(n,length) -> x positions, grid(solid,nx,ny,dx,dy), polar(solid,n,radius). Solids support + - ^ and .translate([x,y,z]) .rotate([rx,ry,rz]) .scale(). Also mf (manifold3d), np, math. Measure things the user gives you; leave 0.2–0.3 mm clearance for fits.`,
+    shape: {
+      action: z.enum(['templates', 'build', 'update']),
+      template_id: z.string().optional(),
+      code: z.string().optional(),
+      params: z.record(z.string(), z.any()).optional(),
+      name: z.string().optional(),
+      version_id: z.string().optional(),
+    },
+    run: async (a, ctx) => {
+      if (a.action === 'templates') {
+        const t = await feat.partTemplates();
+        return { text: json(t.map((x) => ({ id: x.id, title: x.title, description: x.description, params: x.schema.map((s) => `${s.name}=${s.default}${s.unit ? ` ${s.unit}` : ''}${s.min !== undefined ? ` [${s.min}..${s.max}]` : ''}${s.options ? ` (${s.options.join('|')})` : ''}`) }))) };
+      }
+      if (a.action === 'update' && !a.version_id) return { text: 'version_id is required for update', isError: true };
+      const r = await feat.buildPart(ctx.projectId, { templateId: a.template_id, code: a.code, params: a.params, name: a.name, basedOn: a.action === 'update' ? a.version_id : undefined });
+      ctx.turn.add({ type: 'model', versionId: r.version.id });
+      const shots = await viewerSnapshot(ctx.projectId, ['iso']).catch(() => []);
+      return {
+        text: `${r.version.id} ${r.version.label}: ${statsLine(r.version.stats)}\nValues: ${json(r.part.params)}${r.warnings.length ? `\nWarnings: ${r.warnings.join('; ')}` : ''}`,
+        images: shots,
+      };
+    },
+  },
+  {
+    name: 'make_object',
+    description: `Ready-made maker objects, generated locally (free). Each becomes a version; two-colour ones also set up the AMS filament swaps by height for the slice.
+gridfinityBin {unitsX, unitsY, heightUnits, dividersX, dividersY, lip, magnets, scoop, label, wallMm, floorMm}
+gridfinityBaseplate {unitsX, unitsY, magnets}
+deskOrganizer {widthMm, depthMm, heightMm, columns, rows, penCups, penCupDiameterMm, penCupHeightMm, wallMm, cornerMm}
+sign {text (\\n for lines), widthMm, heightMm, shape, border, holes, holeDiameterMm, plateMm, textMm, textSizeMm} — two colours
+flexiSnake {lengthMm, widthMm, heightMm, segments, clearanceMm, maxAngleDeg} — print-in-place
+lightbox {image, widthMm, heightMm, depthMm, minThicknessMm, maxThicknessMm, invert, resolutionMm} — lithophane panel for a backlit box
+shadowbox {image, widthMm, levels, stepMm, baseMm, frameMm, frameHeightMm, invert, minFeatureMm, resolutionMm} — layered colour picture, one AMS slot per level
+image: a file name in the project inputs (defaults to the newest).`,
+    shape: { kind: z.enum(['gridfinityBin', 'gridfinityBaseplate', 'deskOrganizer', 'sign', 'flexiSnake', 'lightbox', 'shadowbox']), params: z.record(z.string(), z.any()).optional(), image: z.string().optional() },
+    run: async ({ kind, params, image }, ctx) => {
+      const p = getProject(ctx.projectId);
+      let img = image;
+      if (img && !path.isAbsolute(img)) img = path.join(p.dir, 'inputs', img);
+      if ((kind === 'lightbox' || kind === 'shadowbox') && !img) img = newestImages(ctx.projectId, 1)[0];
+      const r = await feat.makeMaker(ctx.projectId, kind, params ?? {}, img);
+      for (const v of r.versions) ctx.turn.add({ type: 'model', versionId: v.id });
+      const shots = await viewerSnapshot(ctx.projectId, ['iso']).catch(() => []);
+      const lc = getProject(ctx.projectId).layerColors;
+      return {
+        text: `${r.versions.map((v) => `${v.id} ${v.label}: ${statsLine(v.stats)}`).join('\n')}${lc && r.versions.some((v) => v.id === lc.versionId) ? `\nFilament swaps: ${lc.changes.map((c) => `slot ${c.slot} from ${c.zFrom} mm`).join(', ')}` : ''}${r.notes.length ? `\nNotes: ${r.notes.join('; ')}` : ''}${r.warnings.length ? `\nWarnings: ${r.warnings.join('; ')}` : ''}`,
+        images: shots,
+      };
+    },
+  },
+  {
+    name: 'apply_texture',
+    description:
+      'Displace the surface with a texture (grip, decoration): knurl, hex, voronoi, woven, wood, bricks, stripes, noise, or image (a grayscale picture as a height map). region: all (default, bottom stays flat), sides (top and bottom flat), or pins (only around the pinned comments, comment_ids or all open pins; radiusMm 15). depthMm 0.6 (0.1–3), scaleMm 4 (0.8–50) = pattern size, angleDeg, invert (engrave instead of raise). Makes a new version. Free.',
+    shape: {
+      pattern: z.enum(['knurl', 'hex', 'voronoi', 'woven', 'wood', 'bricks', 'stripes', 'noise', 'image']),
+      depthMm: z.number().optional(),
+      scaleMm: z.number().optional(),
+      angleDeg: z.number().optional(),
+      invert: z.boolean().optional(),
+      region: z.enum(['all', 'sides', 'pins']).optional(),
+      comment_ids: z.array(z.string()).optional(),
+      radiusMm: z.number().optional(),
+      skipTop: z.boolean().optional(),
+      image: z.string().optional(),
+    },
+    run: async (a, ctx) => {
+      const p = getProject(ctx.projectId);
+      let image = a.image;
+      if (image && !path.isAbsolute(image)) image = path.join(p.dir, 'inputs', image);
+      if (a.pattern === 'image' && !image) image = newestImages(ctx.projectId, 1)[0];
+      const r = await feat.applyTexture(ctx.projectId, { ...a, commentIds: a.comment_ids, image });
+      ctx.turn.add({ type: 'model', versionId: r.version.id });
+      const shots = await viewerSnapshot(ctx.projectId, ['iso']).catch(() => []);
+      const w = [...(r.result.warnings ?? []), ...(r.result.notes ?? [])];
+      return { text: `${r.version.id} ${r.version.label}: ${statsLine(r.version.stats)}; depth ${r.result.depthMm} mm, scale ${r.result.scaleMm} mm, ${round(r.result.texturedAreaPct ?? 0)}% of the surface${w.length ? `\n${w.join('; ')}` : ''}`, images: shots };
+    },
+  },
+  {
+    name: 'filament_paint',
+    description:
+      'Photo -> filament painting (HueForge style): a thin picture panel whose stacked semi-transparent filaments, swapped by height with the AMS, blend into a full-tone image. Uses the AMS spools (their TD, transmission distance, or a guess) unless filaments are given [{slot, color, name, td}]. 2–8 filaments, darkest usually first. widthMm 100, layerMm 0.08. Saves the swap heights for the slice and a predicted preview image. action td_card makes a step card to measure a filament\'s TD.',
+    shape: {
+      action: z.enum(['paint', 'td_card']).optional(),
+      image: z.string().optional(),
+      widthMm: z.number().optional(),
+      layerMm: z.number().optional(),
+      border: z.number().optional(),
+      filaments: z.array(z.object({ slot: z.number(), color: z.string(), name: z.string(), td: z.number().optional() })).optional(),
+    },
+    run: async (a, ctx) => {
+      if (a.action === 'td_card') {
+        const r = await feat.tdCard(ctx.projectId);
+        ctx.turn.add({ type: 'model', versionId: r.version.id });
+        return { text: `${r.version.id} TD card: ${statsLine(r.version.stats)}\nHow to read it: ${r.howToRead}` };
+      }
+      const p = getProject(ctx.projectId);
+      let image = a.image;
+      if (image && !path.isAbsolute(image)) image = path.join(p.dir, 'inputs', image);
+      image ??= newestImages(ctx.projectId, 1)[0];
+      if (!image) return { text: 'Attach a photo first.', isError: true };
+      const r = await feat.filamentPaint(ctx.projectId, { image, widthMm: a.widthMm, layerMm: a.layerMm, border: a.border, filaments: a.filaments });
+      ctx.turn.add({ type: 'model', versionId: r.version.id });
+      const res = r.result;
+      const swaps = res.changes.map((c: any) => `${c.name ?? `slot ${c.slot}`} from ${c.zFrom} mm`).join(', ');
+      return {
+        text: `${r.version.id}: ${statsLine(r.version.stats)}\nSwaps: ${swaps}\nColour error ΔE ${round(res.deltaE ?? 0)} (single-colour-per-height naive ${round(res.deltaENaive ?? 0)})${[...(res.warnings ?? []), ...(res.notes ?? [])].length ? `\n${[...(res.warnings ?? []), ...(res.notes ?? [])].join('; ')}` : ''}\nThe predicted look is attached.`,
+        images: res.previewPath && fs.existsSync(res.previewPath) ? [res.previewPath] : [],
+      };
+    },
+  },
+  {
+    name: 'scan_to_model',
+    description:
+      'Turn photos of a real object (taken all around it, 30–80 is best, at least 10) into a model on this Mac with Apple Object Capture (free, local). photos: file names in the project inputs (default: all images there). detail preview|reduced (default)|medium|full. The result is repaired and laid flat; its size comes from the photos, so ask the user for one real measurement and scale with mesh_edit (scale toLongest or factor).',
+    shape: { photos: z.array(z.string()).optional(), detail: z.enum(['preview', 'reduced', 'medium', 'full']).optional() },
+    run: async ({ photos, detail }, ctx) => {
+      const p = getProject(ctx.projectId);
+      const dir = path.join(p.dir, 'inputs');
+      const files = photos?.length
+        ? photos.map((f: string) => (path.isAbsolute(f) ? f : path.join(dir, f)))
+        : fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.(jpe?g|heic|png)$/i.test(f)).map((f) => path.join(dir, f)) : [];
+      const r = await feat.scanToModel(ctx.projectId, files, detail);
+      ctx.turn.add({ type: 'model', versionId: r.version.id });
+      const shots = await viewerSnapshot(ctx.projectId, ['iso']).catch(() => []);
+      return { text: `${r.version.id}: ${statsLine(r.version.stats)} (took ${round(r.seconds)} s)${r.warnings.length ? `\nWarnings: ${r.warnings.join('; ')}` : ''}`, images: shots };
+    },
+  },
+  {
+    name: 'seller_tools',
+    description:
+      'For people who sell prints. price: the true cost of one item (filament, power, printer wear, maintenance, failed-print reprints, labour, packaging) plus marketplace fees (Etsy, eBay, Shopify, Amazon Handmade, direct; from Settings → Selling) and a suggested price with the user\'s margin; needs a slice. items = how many come off one plate. listing: renders + listing.md (title, size, material, price) in the project\'s listing folder.',
+    shape: { action: z.enum(['price', 'listing']), items: z.number().optional(), title: z.string().optional(), description: z.string().optional() },
+    run: async (a, ctx) => {
+      if (a.action === 'price') {
+        const { quote: q, basis } = await feat.priceQuote(ctx.projectId, { items: a.items });
+        return { text: `${json(q)}\nBased on ${basis}.` };
+      }
+      const r = await feat.listingPack(ctx.projectId, { title: a.title, description: a.description, items: a.items });
+      return { text: `Listing pack in ${r.dir}:\n${r.files.map((f) => `- ${path.basename(f)}`).join('\n')}`, images: r.files.filter((f) => /\.png$/i.test(f)).slice(0, 2) };
+    },
+  },
+  {
+    name: 'test_fit',
+    description: 'Before a long multi-part print: make a small two-piece block joined by the same connector as the assembly (type, diameter, clearance) so the user can print it in minutes and check the fit. Each piece becomes a version.',
+    shape: { assembly_id: z.string().optional() },
+    run: async ({ assembly_id }, ctx) => {
+      const r = await feat.testFitCoupon(ctx.projectId, assembly_id);
+      for (const v of r.versions) ctx.turn.add({ type: 'model', versionId: v.id });
+      return { text: `${r.versions.map((v) => `${v.id} ${v.label}: ${statsLine(v.stats)}`).join('\n')}\n${r.note}` };
+    },
+  },
+  {
+    name: 'filament_calibration',
+    description:
+      'Tune a filament on the user\'s printer. make: create a test print as its own project — flow1 (coarse flow, blocks −20…+20 %), flow2 (fine, 0…−9 % around the pass-1 result), pa (pressure advance tower, K rises with height), temp (temperature tower, 5 °C per block), maxflow (max volumetric speed: speed rises with height). finish: save what the user read off the print — block (the number on the best flow block, or the temperature block counted from the bottom), heightMm (PA / max flow: where it still looks good), or value. Saved values apply to every slice with that filament on that printer. Retraction tests are not offered: the Bambu CLI cannot change retraction per height. Forge never starts the print; the user does.',
+    shape: {
+      action: z.enum(['make', 'finish', 'get']),
+      kind: z.enum(['flow1', 'flow2', 'pa', 'temp', 'maxflow']).optional(),
+      filament: z.string().optional(),
+      project_id: z.string().optional(),
+      block: z.number().optional(),
+      heightMm: z.number().optional(),
+      value: z.number().optional(),
+    },
+    run: async (a, ctx) => {
+      const p = getProject(ctx.projectId);
+      const pr = await printerFor(p);
+      const fil = a.filament ?? 'Bambu PLA Basic';
+      if (a.action === 'get') return { text: json(cal.filamentTuning(pr.id, fil) ?? 'No tuning saved for this filament yet.') };
+      if (a.action === 'make') {
+        if (!a.kind) return { text: 'kind is required', isError: true };
+        const r = await cal.makeFilamentCalibration(a.kind, pr.id, fil, pr.bed, {});
+        announceProject(r.projectId);
+        return { text: `Created the project "${getProject(r.projectId).name}" (project_id ${r.projectId}). The user opens it, slices and prints it.\n${r.run.description}\nHow to read it: ${r.run.howToRead}` };
+      }
+      const target = getProject(a.project_id ?? ctx.projectId);
+      if (!target.calibrationRun) return { text: 'Give the project_id of the calibration test project (this project is not one).', isError: true };
+      const r = cal.finishFilamentCalibration(target.calibrationRun, { block: a.block, heightMm: a.heightMm, value: a.value });
+      return { text: r.text };
+    },
+  },
+  {
+    name: 'ams_sync',
+    description: 'Read what is loaded in the AMS (type, colour, RFID remaining %, humidity) from the printer and update the filament inventory. Read-only towards the printer.',
+    shape: {},
+    run: async () => {
+      const st = printer.getStatus().online ? printer.getStatus() : await printer.connect();
+      const r = inventory.syncFromAms(st.ams);
+      const advice = (st.ams?.units ?? []).map((u) => `AMS ${u.id + 1}: ${u.humidityPct ?? '?'}% RH${u.tempC !== undefined ? `, ${u.tempC} °C` : ''}`);
+      return { text: `${r.added} added, ${r.updated} updated.\n${advice.join('\n')}\n${json(r.spools.map((s) => ({ name: s.name, color: s.color, g: Math.round(s.remainingG), slot: s.amsSlot })))}` };
+    },
+  },
+  {
+    name: 'failure_detector',
+    description: 'The on-device print failure detector (alert only; it can never pause or stop a print). status: set up? enabled? latest score. check_frame: score a printer camera frame now.',
+    shape: { action: z.enum(['status', 'check_frame']) },
+    run: async ({ action }, ctx) => {
+      const st = await detectorState();
+      if (action === 'status') {
+        const { model_info, ...rest } = st;
+        return { text: json(rest) };
+      }
+      if (!st.ready) return { text: 'The detector is not set up. The user can set it up in Settings → Monitor (it downloads a ~200 MB model).', isError: true };
+      const { grabFrame } = await import('../camera.ts');
+      const p = getProject(ctx.projectId);
+      const frame = await grabFrame(projectPath(p, 'shots', `detector-${Date.now()}.jpg`));
+      const r = await scoreImage(frame);
+      return { text: `Score ${r.score} (warning at ${st.threshold}, failure at ${st.threshold * 2}); ${r.detections.length} suspicious region(s).`, images: [frame] };
     },
   },
   {

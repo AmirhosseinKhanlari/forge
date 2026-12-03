@@ -14,6 +14,10 @@ A tour of Forge, roughly in the order you'd use it on a real print.
 - [Print readiness](#print-readiness)
 - [Assembly Studio](#assembly-studio)
 - [Colour, add-ons and print quality](#colour-add-ons-and-print-quality)
+- [Making parts and objects](#making-parts-and-objects)
+- [Scanning a real object](#scanning-a-real-object)
+- [Filament: tuning, stock and drying](#filament-tuning-stock-and-drying)
+- [Selling prints](#selling-prints)
 - [Renders, turntables and guides](#renders-turntables-and-guides)
 - [Your printer](#your-printer)
 - [Learning from real prints](#learning-from-real-prints)
@@ -34,7 +38,7 @@ Panels remember where you were. Switching projects or panels keeps the open tab,
 
 The agent is Claude, running through the Claude Agent SDK with your own Claude Code login, so there's no API key and no extra bill. Pick the model and effort in **Settings → AI reasoning**. OpenAI can be used instead, with your key.
 
-It has 50 tools: reading the project, looking at the model from any angle, mesh edits, Python scripts on the mesh, slicing, readiness checks, supports, Assembly Studio, renders, and generation (behind cost cards). Ask in plain language:
+It has 63 tools: reading the project, looking at the model from any angle, mesh edits, Python scripts on the mesh, parametric parts, maker objects, textures, photo painting and scans, slicing, readiness checks, supports, Assembly Studio, filament tuning, pricing, renders, and generation (behind cost cards). Ask in plain language:
 
 - *"Will this print well on my P2S?"*
 - *"Scale it to 120 mm tall and slice it."*
@@ -203,7 +207,64 @@ Clearances come from your calibration, if you've measured your printer.
 ## Colour, add-ons and print quality
 
 - **AMS colour painting.** Paint faces with brush, region fill or height bands in up to 8 filament slots. The slice is a real multicolour 3MF with grams per slot.
-- **Print quality.** Adaptive layers, seam placement, ironing, fuzzy skin, and an "orient for strength" check for thin parts whose layers would snap.
+- **Print quality.** Adaptive layers, seam placement, ironing, fuzzy skin, scarf seams (the wall's start and end ramp into each other, so the seam almost disappears on round parts), and an "orient for strength" check for thin parts whose layers would snap.
+- **Measure and scale.** The ruler in the viewer's bottom bar measures between two clicked points. Type the real length and **Scale model** resizes the whole model so that distance matches.
+
+## Making parts and objects
+
+The **Create** panel makes printable things locally, for free. Every result is a new version.
+
+- **Parts** are exact, dimension-driven parts: brackets, project boxes with lids, spacers, cable clips, hooks, phone stands, knobs and hose adapters. Each value is a slider. Let go of one and the part rebuilds as a new version. In the chat, describe any part ("a wall bracket for a 32 mm pipe with two M4 screws") and the AI writes it as a parametric part you can keep adjusting.
+- **Organize & decor:**
+  - Gridfinity bins and baseplates.
+  - Desk organizers.
+  - Flexi snakes, which print in place.
+  - Lithophane light boxes.
+  - Two-colour signs and layered colour shadow boxes. For these, Forge plans the AMS filament swaps by height, and the slice panel shows them.
+- **Texture** puts knurl, hex, voronoi, woven, wood, brick, stripe, stone or picture textures onto the surface. Choose the whole model, only the sides, or only the areas around pinned comments (for example a grip). The bottom stays flat.
+- **Photo painting** turns a photo into a thin panel printed in 2–8 filaments that blend into a full-tone picture (the HueForge technique). Forge picks where the AMS swaps filament and shows a predicted preview.
+  - Each filament needs its TD (transmission distance). Print the **TD test card** to measure it, then enter it under Settings → Filament.
+- **Test fit** in Assembly Studio makes a small two-piece block with the same joint and clearance as your split. Print it in a few minutes before committing to a long multi-part print.
+
+## Scanning a real object
+
+In **Generate**, **Scan a real object from photos** turns 30–80 photos taken all around an object into a model on this Mac, using Apple Object Capture. It is free and nothing is uploaded.
+
+- Take the photos with your iPhone: they go straight into the project.
+- Or choose a folder of photos.
+
+The model is repaired and laid flat. Its size comes from the photos, so measure one known edge with the ruler and scale the model to the real length. Shiny, transparent and very thin objects don't scan well.
+
+## Filament: tuning, stock and drying
+
+**Settings → Filament & costs**:
+
+- **AMS sync.** With the printer connected, spools appear for what's loaded, and Bambu RFID spools report what's left.
+  - After a print Forge sent finishes, its grams come off the spools it used. If the print stopped early, only the printed share comes off.
+  - You get an alert when a spool drops below the low-stock limit.
+- **Drying.** The AMS humidity is checked against each filament's limit. The readiness check and this page tell you when to dry the filament, and at what temperature.
+- **Filament tuning.** Five short tests per filament, each made as its own project:
+  - flow ratio, in two passes;
+  - pressure advance;
+  - temperature tower;
+  - max volumetric speed.
+
+  Slice and print the test, then type what you see (the best block's number, or a height in mm) into the card in the slice panel. The value is saved and used for every later slice with that filament.
+  - Retraction isn't offered: the Bambu Studio command line can't change it by height.
+
+## Selling prints
+
+The slice card's **Selling it?** section shows what one item really costs:
+
+- filament and electricity;
+- printer wear and upkeep;
+- reprints of failed prints;
+- your time and packaging;
+- the marketplace's fees (Etsy, eBay, Shopify, Amazon Handmade or direct).
+
+From that it suggests a price with your margin, and shows the break-even price. Set your numbers under **Settings → Selling**. Fees change, so check your marketplace's current ones.
+
+**Make listing pack** saves four renders and a `listing.md` with the size, material and price to the project's `listing` folder.
 
 ## Renders, turntables and guides
 
@@ -221,6 +282,11 @@ Clearances come from your calibration, if you've measured your printer.
 - **Live status.** Over the LAN: progress, layer, temperatures and errors, read-only.
 - **Print.** Uploads the last slice and starts it only after a native "Start this print?" confirmation that you click. The AI can never start, pause or stop a print.
 - **Print monitor** (opt-in). Checks a camera frame every few minutes and alerts you on your Mac and phone (via ntfy) if something looks wrong. It never stops a print itself.
+- **On-device failure detector** (opt-in). An open failure-detection model scores a camera frame every 30 s on this Mac. It is free and nothing is uploaded. It alerts you when the score stays high, and never pauses or stops a print.
+  - Click **Set up** under Settings → Printer → Print monitor. Forge says what it will download, and asks first:
+    - onnxruntime, for Forge's Python;
+    - the Obico model, about 200 MB, AGPL-3.0, checked against its published SHA-256.
+  - **Try it on a photo** shows how it scores a picture.
 
 ## Learning from real prints
 

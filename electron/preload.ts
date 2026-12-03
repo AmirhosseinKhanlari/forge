@@ -77,9 +77,44 @@ const api: ForgeAPI = {
     clearance: inv('assembly:clearance') as any,
     plates: inv('assembly:plates') as any,
     openPlates: inv('assembly:openPlates') as any,
+    testFit: inv('assembly:testFit') as any,
   },
   prints: { add: inv('prints:add') as any, remove: inv('prints:remove') as any, diagnose: inv('prints:diagnose') as any },
-  calibration: { list: inv('calibration:list') as any, save: inv('calibration:save') as any, makeTest: inv('calibration:makeTest') as any },
+  calibration: {
+    list: inv('calibration:list') as any,
+    save: inv('calibration:save') as any,
+    makeTest: inv('calibration:makeTest') as any,
+    makeFilamentTest: inv('calibration:makeFilamentTest') as any,
+    finishFilamentTest: inv('calibration:finishFilamentTest') as any,
+  },
+  parts: { templates: inv('parts:templates') as any, build: inv('parts:build') as any },
+  makers: { make: inv('makers:make') as any },
+  texture: { apply: inv('texture:apply') as any },
+  paint: {
+    filaments: inv('paint:filaments') as any,
+    photo: inv('paint:photo') as any,
+    tdCard: inv('paint:tdCard') as any,
+    clearLayers: inv('paint:clearLayers') as any,
+  },
+  scan: { pick: inv('scan:pick') as any, run: inv('scan:run') as any, cancel: inv('scan:cancel') as any },
+  seller: { quote: inv('seller:quote') as any, listing: inv('seller:listing') as any },
+  inventory: { syncAms: inv('inventory:syncAms') as any },
+  detector: {
+    status: inv('detector:status') as any,
+    setup: inv('detector:setup') as any,
+    tryImage: inv('detector:try') as any,
+    remove: inv('detector:remove') as any,
+  },
+  onDetector(cb) {
+    const a = (_e: unknown, s: any) => cb({ kind: 'state', state: s });
+    const b = (_e: unknown, s: any) => cb({ kind: 'setup', setup: s });
+    ipcRenderer.on('detector:state', a);
+    ipcRenderer.on('detector:setup', b);
+    return () => {
+      ipcRenderer.removeListener('detector:state', a);
+      ipcRenderer.removeListener('detector:setup', b);
+    };
+  },
   supports: {
     optimize: inv('supports:optimize') as any,
     apply: inv('supports:apply') as any,
